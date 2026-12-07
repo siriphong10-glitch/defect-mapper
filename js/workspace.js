@@ -342,7 +342,7 @@ function floorPicker(anchor) {
 
 async function selectFloor(id, first = false) {
   S.floorId = id;
-  S.draft = null;
+  S.draft = null; S.relocate = null;
   const f = curFloor();
   if (S.selectedId && selected()?.floorId !== id) S.selectedId = null;
   S.img = null;
@@ -807,6 +807,7 @@ function setTool(t) {
   if (!canEdit()) t = 'select';
   if (isTest() && (t === 'area' || t === 'rect')) t = 'point';
   cancelPending();
+  S.relocate = null;
   S.tool = t;
   S.draft = null;
   renderTools();
@@ -819,6 +820,7 @@ function setTool(t) {
 function updateHint() {
   const hint = $('#cHint');
   if (!hint) return;
+  if (S.relocate) { showRelocateHint(); return; }
   if (!S.img || S.tool === 'select') { hint.style.display = 'none'; return; }
   let t = TOOL_HINT[S.tool];
   if (isTest() && S.tool === 'point') {
@@ -1053,7 +1055,7 @@ function onDown(e) {
   const target = e.target.closest('[data-id]');
   const base = { sx0: w.sx, sy0: w.sy, x0: w.x, y0: w.y, moved: false, tx0: S.view.tx, ty0: S.view.ty };
   if (e.button === 1 || e.button === 2 || spaceDown) { gesture = { type: 'pan', ...base }; return; }
-  if (S.tool === 'select' && target && !canEdit()) { gesture = { type: 'pan', clickTarget: target, ...base }; return; }
+  if (S.tool === 'select' && target && (!canEdit() || S.relocate)) { gesture = { type: 'pan', clickTarget: target, ...base }; return; }
   if (S.tool === 'select' && target) {
     const d = curItems().find(x => x.id === target.dataset.id);
     if (!d) { gesture = { type: 'pan', ...base }; return; }
@@ -1122,7 +1124,7 @@ async function onUp(e) {
   if (!g || !S.img) return;
   const w = toWorld(e);
   if (g.type === 'move' || g.type === 'vertex') {
-    if (g.moved) { if (g.type === 'vertex' && !isTest()) autoSize(g.d); await db.put('defects', g.d); renderRight(true); }
+    if (g.moved) { if (g.type === 'vertex' && !isTest()) autoSize(g.d); await moved(g.d, g.orig); }
     else select(g.d.id);
     return;
   }
@@ -1137,6 +1139,7 @@ async function onUp(e) {
     if (S.pending && S.pending.pts.length > 1) return; // waiting for confirmation of an area
     const p = clampPt(w.x, w.y);
     const inside = w.x >= 0 && w.y >= 0 && w.x <= S.img.w && w.y <= S.img.h;
+    if (S.relocate) { if (inside) await relocateTo(p); return; }
     if (S.tool === 'select') {
       if (g.clickTarget) select(g.clickTarget.dataset.id); else select(null);
     } else if (S.tool === 'point') {
@@ -1209,6 +1212,7 @@ function onKey(e) {
   }
   if (e.key === 'Escape') {
     if (typing) { document.activeElement.blur(); return; }
+    if (S.relocate) { cancelRelocate(); return; }
     if (S.draft) { S.draft = null; renderPins(); return; }
     if (S.tool !== 'select') { setTool('select'); return; }
     select(null); return;
@@ -1341,6 +1345,62 @@ function autoSize(d) {
   return true;
 }
 
+// ---------------------------------------------------------------- move a placed pin
+// tap-to-move: pick "ย้ายตำแหน่ง" then tap the new spot (areas are shifted so their centre lands there)
+function startRelocate(d) {
+  if (!canEdit()) return;
+  if (S.tool !== 'select') setTool('select');
+  S.relocate = { id: d.id };
+  showRelocateHint();
+  toast(`แตะตำแหน่งใหม่ของ${isTest() ? 'จุด ' + stationLabel(d) : 'จุดที่ ' + d.no} บนแปลน • Esc เพื่อยกเลิก`, 'info', 3500);
+}
+function showRelocateHint() {
+  const hint = $('#cHint');
+  if (!hint) return;
+  if (!S.relocate) { updateHint(); return; }
+  const d = curItems().find(x => x.id === S.relocate.id);
+  hint.textContent = `✥ ย้ายตำแหน่ง${d ? (isTest() ? ' ' + stationLabel(d) : ' จุดที่ ' + d.no) : ''}: แตะจุดใหม่บนแปลน  •  Esc ยกเลิก`;
+  hint.style.display = '';
+}
+function cancelRelocate() { S.relocate = null; showRelocateHint(); }
+async function relocateTo(p) {
+  const d = curItems().find(x => x.id === S.relocate?.id);
+  S.relocate = null;
+  if (!d) { updateHint(); return; }
+  const before = d.pts.map(q => [...q]);
+  const c = d.shape === 'point' ? d.pts[0] : centroid(d.pts);
+  const dx = p[0] - c[0], dy = p[1] - c[1];
+  d.pts = d.pts.map(([x, y]) => clampPt(x + dx, y + dy));
+  await moved(d, before);
+  updateHint();
+}
+// after any move: save, redraw and offer undo
+async function moved(d, before) {
+  await db.put('defects', d); await touch(P());
+  S.lastMove = { id: d.id, pts: before };
+  S.selectedId = d.id;
+  renderList(); renderPins(); renderRight(true);
+  undoToast(d);
+}
+function undoToast(d) {
+  let wrap = $('#toasts');
+  if (!wrap) { wrap = h('<div id="toasts"></div>'); document.body.appendChild(wrap); }
+  const t = h(`<div class="toast ok has-action">ย้ายตำแหน่ง${isTest() ? ' ' + esc(stationLabel(d)) : 'จุดที่ ' + esc(d.no)} แล้ว <button class="btn sm" style="margin-left:8px">ย้อนกลับ</button></div>`);
+  wrap.appendChild(t);
+  $('button', t).onclick = async () => { t.remove(); await undoMove(); };
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, 6000);
+}
+async function undoMove() {
+  const m = S.lastMove; S.lastMove = null;
+  const d = m && curItems().find(x => x.id === m.id);
+  if (!d || !canEdit()) return;
+  d.pts = m.pts;
+  if (!isTest()) autoSize(d);
+  await db.put('defects', d); await touch(P());
+  renderList(); renderPins(); renderRight(true);
+  toast('ย้อนกลับตำแหน่งเดิมแล้ว', 'ok');
+}
+
 function select(id) {
   S.selectedId = id;
   if (id) S.lastCreatedId = id;
@@ -1388,6 +1448,8 @@ function renderRight(keepScroll = false) {
       onCodeChange: () => { renderList(); renderPins(); updateHint(); },
     });
     mountPosSeg(box, d, $('#roleSeg', box)?.closest('.fld'));
+    const delBtn = $('#rDel', box);
+    if (delBtn) { const rb = h('<button class="btn sm edit-only" id="rRelocate" title="เลือกแล้วแตะตำแหน่งใหม่บนแปลน">✥ ย้ายตำแหน่ง</button>'); delBtn.after(rb); rb.onclick = () => startRelocate(d); }
     renderPhotos(d);
     if (scroll) $('.rbody', box).scrollTop = scroll;
     return;
@@ -1420,6 +1482,7 @@ function renderRight(keepScroll = false) {
     </div>
     <div class="rfoot">
       <button class="btn sm danger edit-only" id="rDel">ลบจุดนี้</button>
+      <button class="btn sm edit-only" id="rRelocate" title="เลือกแล้วแตะตำแหน่งใหม่บนแปลน (หรือลากหมุดด้วยเครื่องมือ เลือก/เลื่อน)">✥ ย้ายตำแหน่ง</button>
       <button class="btn sm edit-only" id="rMove" title="ย้ายจุดนี้ไปชั้นอื่น">ย้ายชั้น</button>
       <span class="spacer"></span>
       <button class="btn sm edit-only" id="rCopyPrev" title="คัดลอกรายละเอียดจากจุดอื่น">คัดลอกจาก…</button>
@@ -1428,6 +1491,7 @@ function renderRight(keepScroll = false) {
   box.appendChild(el);
   $('#rClose').onclick = $('#rDone').onclick = () => select(null);
   $('#rDel').onclick = () => deleteDefect(d);
+  $('#rRelocate').onclick = () => startRelocate(d);
   $('#rMove').onclick = (e) => {
     const others = S.floors.filter(f => f.id !== d.floorId);
     if (!others.length) { toast('ยังไม่มีชั้นอื่น'); return; }

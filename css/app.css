@@ -467,3 +467,5 @@ body:has(.ws-right:not(.closed)) .credit { right: calc(30% + 14px); }
 .qty-row .qty-num { flex: 1; min-width: 0; }
 .qty-row .qty-unit { width: auto; flex: 0 0 auto; }
 .qty-row .qty-unit button { padding: 4px 12px; }
+.toast.has-action { pointer-events: auto; display: flex; align-items: center; }
+.toast.has-action .btn { background: #fff; color: #1d2733; border-color: #fff; }
