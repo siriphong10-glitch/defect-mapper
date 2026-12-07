@@ -1401,6 +1401,20 @@ async function undoMove() {
   toast('ย้อนกลับตำแหน่งเดิมแล้ว', 'ok');
 }
 
+// move a pin or test station to another floor, keeping its position on the plan (scaled to that plan's size)
+function changeFloor(d, anchor) {
+  if (!canEdit()) return;
+  const floor = S.floors.find(f => f.id === d.floorId);
+  const others = S.floors.filter(f => f.id !== d.floorId);
+  if (!others.length) { toast('ยังไม่มีชั้นอื่น'); return; }
+  dropdown(anchor, others.map(f => ({ label: f.name, fn: async () => {
+    const sx = f.w / floor.w, sy = f.h / floor.h;
+    d.pts = d.pts.map(([x, y]) => [x * sx, y * sy]); d.floorId = f.id;
+    await db.put('defects', d); await touch(P()); await selectFloor(f.id); S.selectedId = d.id; refreshAll();
+    toast(`ย้าย${isTest() ? ' ' + stationLabel(d) : 'จุดที่ ' + d.no} ไป “${f.name}” แล้ว (ตำแหน่งบนแปลนเท่าเดิม)`, 'ok');
+  } })));
+}
+
 function select(id) {
   S.selectedId = id;
   if (id) S.lastCreatedId = id;
@@ -1449,7 +1463,7 @@ function renderRight(keepScroll = false) {
     });
     mountPosSeg(box, d, $('#roleSeg', box)?.closest('.fld'));
     const delBtn = $('#rDel', box);
-    if (delBtn) { const rb = h('<button class="btn sm edit-only" id="rRelocate" title="เลือกแล้วแตะตำแหน่งใหม่บนแปลน">✥ ย้ายตำแหน่ง</button>'); delBtn.after(rb); rb.onclick = () => startRelocate(d); }
+    if (delBtn) { const rb = h('<button class="btn sm edit-only" id="rMove" title="ย้ายจุดนี้ไปอยู่ชั้นอื่น ตำแหน่งบนแปลนเท่าเดิม">เปลี่ยนชั้น</button>'); delBtn.after(rb); rb.onclick = (e) => changeFloor(d, e.currentTarget); }
     renderPhotos(d);
     if (scroll) $('.rbody', box).scrollTop = scroll;
     return;
@@ -1492,16 +1506,7 @@ function renderRight(keepScroll = false) {
   $('#rClose').onclick = $('#rDone').onclick = () => select(null);
   $('#rDel').onclick = () => deleteDefect(d);
   $('#rRelocate').onclick = () => startRelocate(d);
-  $('#rMove').onclick = (e) => {
-    const others = S.floors.filter(f => f.id !== d.floorId);
-    if (!others.length) { toast('ยังไม่มีชั้นอื่น'); return; }
-    dropdown(e.currentTarget, others.map(f => ({ label: f.name, fn: async () => {
-      const sx = f.w / floor.w, sy = f.h / floor.h;
-      d.pts = d.pts.map(([x, y]) => [x * sx, y * sy]); d.floorId = f.id;
-      await db.put('defects', d); await selectFloor(f.id); S.selectedId = d.id; refreshAll();
-      toast(`ย้ายจุดที่ ${d.no} ไป “${f.name}” แล้ว`, 'ok');
-    } })));
-  };
+  $('#rMove').onclick = (e) => changeFloor(d, e.currentTarget);
   $('#rCopyPrev').onclick = async () => {
     const no = await promptBox('คัดลอกรายละเอียดจากจุดอื่น', '', { label: 'เลขลำดับของจุดต้นทาง (ไม่คัดลอกรูป)' });
     if (!no) return;
