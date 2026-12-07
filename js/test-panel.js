@@ -264,6 +264,7 @@ export function testSettingsEditor(project, onSaved) {
     }
 
     // bands
+    if (!custom && t.critVer && ov.critVer !== t.critVer) { ov.bands = JSON.parse(JSON.stringify(t.bands || {})); ov.critVer = t.critVer; }
     const bandsSrc = custom ? (custom.bands ||= { default: [] }) : (ov.bands ||= JSON.parse(JSON.stringify(t.bands || {})));
     const variants = Object.keys(bandsSrc);
     if (variants.length || custom) {

@@ -1483,7 +1483,7 @@ function renderRight(keepScroll = false) {
     <div class="rfoot">
       <button class="btn sm danger edit-only" id="rDel">ลบจุดนี้</button>
       <button class="btn sm edit-only" id="rRelocate" title="เลือกแล้วแตะตำแหน่งใหม่บนแปลน (หรือลากหมุดด้วยเครื่องมือ เลือก/เลื่อน)">✥ ย้ายตำแหน่ง</button>
-      <button class="btn sm edit-only" id="rMove" title="ย้ายจุดนี้ไปชั้นอื่น">ย้ายชั้น</button>
+      <button class="btn sm edit-only" id="rMove" title="ย้ายจุดนี้ไปอยู่ชั้นอื่น">เปลี่ยนชั้น</button>
       <span class="spacer"></span>
       <button class="btn sm edit-only" id="rCopyPrev" title="คัดลอกรายละเอียดจากจุดอื่น">คัดลอกจาก…</button>
       <button class="btn sm primary" id="rDone">${canEdit() ? 'เสร็จ' : 'ปิด'}</button>
