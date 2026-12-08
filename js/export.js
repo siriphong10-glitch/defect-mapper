@@ -140,15 +140,22 @@ function cardModel(entries, { grouped, showUnchecked, maxPhotos }) {
     (f.kind === 'textarea' || f.kind === 'list' ? after : before).push(row);
   }
   // sample photos: first photo from different points first, then extra photos
+  // maxPhotos: number, Infinity = all, 0 = no photo row at all
   const photos = [];
-  for (const it of entries) { if (it.d.photoIds?.[0] && photos.length < maxPhotos) photos.push(it.d.photoIds[0]); }
-  for (const it of entries) for (const p of (it.d.photoIds || []).slice(1)) if (photos.length < maxPhotos && !photos.includes(p)) photos.push(p);
+  const has = (id) => photos.some(x => x.id === id);
+  for (const it of entries) { if (it.d.photoIds?.[0] && photos.length < maxPhotos) photos.push({ id: it.d.photoIds[0], no: it.no }); }
+  for (const it of entries) for (const p of (it.d.photoIds || []).slice(1)) if (photos.length < maxPhotos && !has(p)) photos.push({ id: p, no: it.no });
+  // keep photos of the same point together (first photos of each point stay in front)
+  if (photos.length > entries.length) {
+    const order = entries.map(e => e.no);
+    photos.sort((a, b) => order.indexOf(a.no) - order.indexOf(b.no));
+  }
   return {
     no: grouped ? String(entries.groupIndex) : first.no,
     elementLabel: first.elementLabel, element: first.element || '-',
     sevLabel: sevLabelOf(tpl), sevText: [worst.sevText, worst.urgText].filter(Boolean).join('/') || '-', sevColor: worst.sev ? worst.color : null,
     titleLabel: (fieldByRole(tpl, 'title') || {}).label || 'หัวข้อ', title: first.title,
-    before, after, photos,
+    before, after, photos, noPhotoRow: maxPhotos === 0, captions: grouped && entries.length > 1,
     position: grouped ? positionsText(entries) : `${first.floorLabel || first.floor.name}${first.d.data?.grid ? ' / ' + first.d.data.grid : ''} (${SHAPE_TH[first.d.shape]})`,
     typeLabel: TYPE_LABELS[d.type],
   };
@@ -391,6 +398,10 @@ export async function exportDialog(projectId, initialFmt = 'word') {
   const sevs = new Map();
   for (const t of Object.values(project.templates)) (fieldByRole(t, 'severity')?.options || []).forEach(o => sevs.set(o.label, o.color));
   const usedTypes = [...new Set(defects.map(d => d.type))];
+  // photo limit for the per-heading cards: at most the photos that exist in the biggest heading
+  const photosPerGroup = new Map();
+  for (const d of defects) { const k = groupKey(project, d); photosPerGroup.set(k, (photosPerGroup.get(k) || 0) + (d.photoIds?.length || 0)); }
+  const maxGroupPhotos = Math.max(0, ...photosPerGroup.values());
   // content categories and tests
   const { tests } = await loadBundle(projectId);
   const tModel = await buildTestModel(projectId);
@@ -408,9 +419,12 @@ export async function exportDialog(projectId, initialFmt = 'word') {
       ${ckb('cover', 'หน้าปก “รายการความเสียหาย-ข้อบกพร่องของโครงการ …”', false)}
       ${ckb('summary', 'ตารางสรุปจำนวนตามหัวข้อความเสียหาย', pref('summary', true))}
       ${ckb('plans', 'แปลนเรียงชั้น (พร้อมตำแหน่งที่ปัก)', pref('plans', true))}
-      <label class="ck"><input type="checkbox" name="groups" ${pref('groups', true) ? 'checked' : ''}><span>รายการความเสียหายแยกตามหัวข้อ (หัวข้อซ้ำแสดงครั้งเดียว) — รูปตัวอย่าง ${sel('groupPhotos', [[1, '1 รูป'], [2, '2 รูป']], pref('groupPhotos', 2))}</span></label>
+      <label class="ck"><input type="checkbox" name="groups" ${pref('groups', true) ? 'checked' : ''}><span>รายการความเสียหายแยกตามหัวข้อ (หัวข้อซ้ำแสดงครั้งเดียว) — รูปตัวอย่างต่อหัวข้อ
+        <input type="number" name="groupPhotos" class="inp" min="0" max="${maxGroupPhotos}" step="1" value="${Math.min(pref('groupPhotos', 2) === 'all' ? 2 : pref('groupPhotos', 2), maxGroupPhotos)}" style="width:64px;display:inline-block;padding:3px 6px" ${pref('groupPhotos', 2) === 'all' ? 'disabled' : ''}> รูป
+        <span style="display:inline-flex;gap:4px;align-items:center;margin-left:6px"><input type="checkbox" name="groupPhotosAll" ${pref('groupPhotos', 2) === 'all' ? 'checked' : ''}>ทั้งหมด</span>
+        <span class="hint" id="gpHint" style="display:block"></span></span></label>
       ${ckb('table', 'ตารางตำแหน่งทุกจุด (เรียงเลขลำดับ พร้อมจำนวนรวมและสรุปรายชั้น)', pref('table', true))}
-      <label class="ck"><input type="checkbox" name="perPoint" ${pref('perPoint', false) ? 'checked' : ''}><span>แบบฟอร์มรายจุด (ทุกจุด จุดละ 1 ตาราง) — รูปต่อจุด ${sel('pointPhotos', [[1, '1 รูป'], [2, '2 รูป'], [4, '4 รูป']], pref('pointPhotos', 2))}</span></label>
+      <label class="ck"><input type="checkbox" name="perPoint" ${pref('perPoint', false) ? 'checked' : ''}><span>แบบฟอร์มรายจุด (ทุกจุด จุดละ 1 ตาราง) — รูปต่อจุด ${sel('pointPhotos', [[0, 'ไม่ใส่รูป'], [1, '1 รูป'], [2, '2 รูป']], Math.min(2, pref('pointPhotos', 2)))}</span></label>
       ${ckb('showUnchecked', 'แสดงตัวเลือกที่ไม่ได้ติ๊ก (☐) ในแบบฟอร์ม เหมือนแบบฟอร์มกระดาษ', pref('showUnchecked', true))}
       <label class="fld" style="margin-top:8px"><span>ชื่อหน่วยงานผู้จัดทำ (แสดงบนปกและหัวกระดาษ — เว้นว่างได้)</span><input type="text" name="org" value="${esc(org)}"></label>
     </div>
@@ -490,6 +504,13 @@ export async function exportDialog(projectId, initialFmt = 'word') {
     countMatching();
   };
   $$('[name=fmt]', body).forEach(r => r.onchange = sync);
+  // photos per heading: number up to the largest heading's photo count, or all
+  const gpIn = $('[name=groupPhotos]', body), gpAll = $('[name=groupPhotosAll]', body);
+  const gpHint = () => { $('#gpHint', body).textContent = gpAll.checked ? `ใส่รูปทุกรูปของทุกตำแหน่งในหัวข้อนั้น (หัวข้อที่มีรูปมากที่สุด ${maxGroupPhotos} รูป)` : `กรอกได้ 0–${maxGroupPhotos} รูป (เท่าจำนวนรูปของหัวข้อที่มีรูปมากที่สุด) • 0 = ไม่ใส่รูป`; };
+  gpIn.oninput = () => { const v = Math.round(+gpIn.value); if (gpIn.value !== '' && (v > maxGroupPhotos || v < 0)) gpIn.value = Math.max(0, Math.min(maxGroupPhotos, v)); };
+  gpIn.onblur = () => { if (gpIn.value === '') gpIn.value = Math.min(2, maxGroupPhotos); };
+  gpAll.onchange = () => { gpIn.disabled = gpAll.checked; gpHint(); };
+  gpHint();
   $$('#modeSeg [data-mode], #tmergeSeg [data-tm]', body).forEach(b => b.onclick = () => { $$('button', b.parentElement).forEach(x => x.classList.toggle('on', x === b)); countMatching(); });
   $$('.floor-picks .chip', body).forEach(c => $('input', c).onchange = (e) => { c.classList.toggle('on', e.target.checked); countMatching(); });
   const setAll = (on) => (e) => { e.preventDefault(); $$('[name=floor]', body).forEach(i => { i.checked = on; i.closest('.chip').classList.toggle('on', on); }); countMatching(); };
@@ -506,7 +527,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
         const val = (n) => $(`[name=${n}]`, b)?.value;
         const opts = {
           cover: ck('cover'), summary: ck('summary'), plans: ck('plans'), groups: ck('groups'), table: ck('table'), perPoint: ck('perPoint'),
-          showUnchecked: ck('showUnchecked'), groupPhotos: +val('groupPhotos'), pointPhotos: +val('pointPhotos'),
+          showUnchecked: ck('showUnchecked'), groupPhotos: ck('groupPhotosAll') ? Infinity : Math.max(0, Math.min(maxGroupPhotos, Math.round(+val('groupPhotos') || 0))), pointPhotos: Math.min(2, +val('pointPhotos')),
           org: val('org').trim(), marker: +val('marker'), imgHeader: ck('imgHeader'), imgType: val('imgType'), imgPaper: val('imgPaper'), planPaper: val('planPaper') || 'A3', planDpi: +val('planDpi'),
           xlsSummary: ck('xlsSummary'), xlsCoords: ck('xlsCoords'),
           packAnnotated: ck('packAnnotated'), packPhotos: ck('packPhotos'), packOriginal: ck('packOriginal'),
@@ -520,6 +541,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
         if (fmt !== 'pack' && !c.sevs.length) { toast('เลือกระดับความเสียหายอย่างน้อย 1 ระดับ', 'error'); return false; }
         if (['word', 'pdf'].includes(fmt) && c.cats.length && !(opts.cover || opts.summary || opts.plans || opts.groups || opts.table || opts.perPoint)) { toast('เลือกอย่างน้อย 1 ส่วน', 'error'); return false; }
         const { filter, floorIds, testOpts, ...keep } = opts;
+        keep.groupPhotos = opts.groupPhotos === Infinity ? 'all' : opts.groupPhotos;
         await db.setMeta('exportPrefs', { ...saved, ...keep, [fmt === 'pdf' ? 'coverPdf' : 'coverWord']: opts.cover, lastFormat: fmt,
           cats: c.cats, testsOn: c.testsOn, splitMode: c.mode, testMerge: c.testMerge, tPlans: testOpts.plans, tCriteria: testOpts.criteria, tEmpty: testOpts.includeEmpty });
         await db.setMeta('orgName', opts.org);
@@ -767,17 +789,23 @@ async function exportWord(projectId, opts0, prog = () => {}) {
     };
     rows.push(textRow(cm.titleLabel, cm.title));
     for (const r of cm.before) rows.push(r.kind === 'boxes' ? boxesRow(r) : textRow(r.label, r.value));
-    if (cm.photos.length) {
-      const runs = [];
-      const n = cm.photos.length;
-      const maxW = n === 1 ? 380 : n === 2 ? 290 : 200;
-      for (let i = 0; i < n; i++) {
-        const b = await db.getBlob(cm.photos[i]);
-        if (!b) continue;
-        runs.push(await imgRun(b, maxW, 230));
-        if (i < n - 1) runs.push(run('   '));
+    if (cm.noPhotoRow) { /* photos switched off */ } else if (cm.photos.length) {
+      // two photos per row; each row is its own table row so long photo sets can break across pages
+      const pics = [];
+      for (const ph of cm.photos) { const b = await db.getBlob(ph.id); if (b) pics.push({ b, no: ph.no }); }
+      const n = pics.length;
+      const maxW = n === 1 ? 380 : 290;
+      for (let i = 0; i < n; i += 2) {
+        const pair = pics.slice(i, i + 2);
+        const runs = [];
+        for (let k = 0; k < pair.length; k++) { runs.push(await imgRun(pair[k].b, maxW, n === 1 ? 230 : 215)); if (k < pair.length - 1) runs.push(run('   ')); }
+        const kids = [];
+        if (i === 0) kids.push(para([run('ภาพประกอบ', { underline: true })], { after: 60 }));
+        kids.push(para(runs, { align: D.AlignmentType.CENTER, after: cm.captions ? 0 : 60 }));
+        if (cm.captions) kids.push(para([run(pair.map(x => `จุดที่ ${x.no}`).join('                                        '), { size: 24, color: '555555' })], { align: D.AlignmentType.CENTER, after: 60 }));
+        rows.push(new D.TableRow({ cantSplit: true, children: [cell(kids, { span: 6 })] }));
       }
-      rows.push(new D.TableRow({ cantSplit: true, children: [cell([para([run('ภาพประกอบ', { underline: true })], { after: 60 }), para(runs, { align: D.AlignmentType.CENTER, after: 60 })], { span: 6 })] }));
+      if (!n) rows.push(new D.TableRow({ cantSplit: true, children: [cell([para([run('ภาพประกอบ', { underline: true }), run('  — ไม่มีรูปประกอบ', { color: '888888' })])], { span: 6 })] }));
     } else {
       rows.push(new D.TableRow({ cantSplit: true, children: [cell([para([run('ภาพประกอบ', { underline: true }), run('  — ไม่มีรูปประกอบ', { color: '888888' })])], { span: 6 })] }));
     }
@@ -851,7 +879,7 @@ async function exportWord(projectId, opts0, prog = () => {}) {
   if (opts.groups) {
     flush();
     body.push(H1('รายการความเสียหาย-ข้อบกพร่องแยกตามหัวข้อ', false));
-    body.push(para([run(`พบความเสียหาย-ข้อบกพร่องทั้งหมด ${model.items.length} ตำแหน่ง จำแนกได้ ${model.groups.length} หัวข้อ ดังนี้ (หัวข้อที่พบซ้ำหลายตำแหน่งแสดงรูปตัวอย่าง ${opts.groupPhotos} รูป และระบุตำแหน่งที่พบทั้งหมดไว้ท้ายตาราง)`)], { after: 160 }));
+    body.push(para([run(`พบความเสียหาย-ข้อบกพร่องทั้งหมด ${model.items.length} ตำแหน่ง จำแนกได้ ${model.groups.length} หัวข้อ ดังนี้ (${opts.groupPhotos === Infinity ? 'แสดงรูปประกอบทั้งหมดของทุกตำแหน่ง' : `หัวข้อที่พบซ้ำหลายตำแหน่งแสดงรูปตัวอย่างไม่เกิน ${opts.groupPhotos} รูป`} และระบุตำแหน่งที่พบทั้งหมดไว้ท้ายตาราง)`)], { after: 160 }));
     for (let i = 0; i < model.groups.length; i++) {
       prog(`กำลังสร้างรายการ ${i + 1}/${model.groups.length}`, 0.5 + 0.25 * i / model.groups.length);
       const g = model.groups[i];
@@ -949,7 +977,9 @@ function rpCss() {
   .rp-t .c{text-align:center}
   .rp-t .tot td{background:#f2f2f2;font-weight:700}
   .rp-photos{display:flex;gap:10px;justify-content:center;padding:4px 0 6px}
+  .rp-photos figure{margin:0;text-align:center}
   .rp-photos img{max-height:215px;max-width:100%;object-fit:contain}
+  .rp-photos figcaption{font-size:12px;color:#555;margin-top:2px}
   .rp-u{text-decoration:underline}
   .rp-box{display:inline-block;margin-right:16px;white-space:nowrap}
   .rp-legend{font-size:12px;margin-top:6px}.rp-legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin:0 4px -1px 10px;border:1px solid rgba(0,0,0,.3)}
@@ -980,9 +1010,17 @@ async function cardHtml(cm, urls) {
     if (r.kind === 'boxes') rows.push(`<tr><td class="hd" colspan="2">${esc(r.label)}</td><td colspan="4">${r.options.map(o => `<span class="rp-box">${r.checked.has(o) ? '☑' : '☐'} ${esc(o)}</span>`).join('')}</td></tr>`);
     else rows.push(tr(r.label, r.value));
   }
-  const imgs = [];
-  for (const id of cm.photos) { const u = await photoUrl(id, urls); if (u) imgs.push(`<img src="${u}" style="max-width:${cm.photos.length === 1 ? 70 : 48}%">`); }
-  rows.push(`<tr><td colspan="6"><div class="rp-u">ภาพประกอบ</div>${imgs.length ? `<div class="rp-photos">${imgs.join('')}</div>` : '<span style="color:#888">ไม่มีรูปประกอบ</span>'}</td></tr>`);
+  if (!cm.noPhotoRow) {
+    const imgs = [];
+    for (const ph of cm.photos) {
+      const u = await photoUrl(ph.id, urls);
+      if (u) imgs.push(`<figure style="width:${cm.photos.length === 1 ? 70 : 48}%"><img src="${u}">${cm.captions ? `<figcaption>จุดที่ ${esc(ph.no)}</figcaption>` : ''}</figure>`);
+    }
+    if (!imgs.length) rows.push('<tr><td colspan="6"><div class="rp-u">ภาพประกอบ</div><span style="color:#888">ไม่มีรูปประกอบ</span></td></tr>');
+    for (let i = 0; i < imgs.length; i += 2) {
+      rows.push(`<tr><td colspan="6">${i === 0 ? '<div class="rp-u">ภาพประกอบ</div>' : ''}<div class="rp-photos">${imgs.slice(i, i + 2).join('')}</div></td></tr>`);
+    }
+  }
   for (const r of cm.after) {
     if (r.kind === 'list') rows.push(`<tr><td colspan="6" class="hd"><span class="rp-u">${esc(r.label)}</span></td></tr><tr><td colspan="6"><ol style="margin:2px 0 2px 4px;padding-left:22px">${r.items.map(t => `<li>${esc(t)}</li>`).join('')}</ol></td></tr>`);
     else rows.push(`<tr><td colspan="6"><span class="rp-u">${esc(r.label)}:</span> ${esc(r.value).replace(/\n/g, '<br>')}</td></tr>`);
@@ -1027,7 +1065,8 @@ async function buildPdfBlocks(model, opts, urls, prog) {
     for (let i = 0; i < model.groups.length; i++) {
       prog(`กำลังสร้างรายการ ${i + 1}/${model.groups.length}`, 0.45 + 0.2 * i / model.groups.length);
       const g = model.groups[i];
-      blocks.push({ html: await cardHtml(cardModel(Object.assign([...g.items], { groupIndex: g.index }), { grouped: true, showUnchecked: opts.showUnchecked, maxPhotos: opts.groupPhotos }), urls) });
+      const cm = cardModel(Object.assign([...g.items], { groupIndex: g.index }), { grouped: true, showUnchecked: opts.showUnchecked, maxPhotos: opts.groupPhotos });
+      blocks.push({ html: await cardHtml(cm, urls), split: cm.photos.length > 2 });
     }
   }
   if (opts.table) {
