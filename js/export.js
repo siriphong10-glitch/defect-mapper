@@ -2,6 +2,7 @@ import { db, uid } from './db.js';
 import { $, $$, esc, h, modal, toast, download, downloadCapture, loadScript, loadImage, naturalCmp, safeName, thaiDateLong, centroid, polyArea } from './utils.js';
 import { loadBundle } from './project.js';
 import { presentItems, positionNote, overheadLegend } from './overhead.js';
+import { thaiDocx } from './docx-thai.js';
 import { buildTestModel, testWordSections, testPdfBlocks, addTestSheets } from './test-export.js';
 import { allTypes } from './tests.js';
 import { parseQty, repairQty, REPAIR_RULE } from './templates.js';
@@ -732,13 +733,18 @@ async function exportWord(projectId, opts0, prog = () => {}) {
   const D = window.docx;
   const model = await buildModel(projectId, opts.floorIds, opts.filter);
   const p = model.project;
-  const PAGE_W = 11906, PAGE_H = 16838, MARGIN = 1134; // A4, 2 cm
+  // page set-up of the Performax report template: A4, margins 2.54 cm (bottom 1.75 cm), header 1.3 cm
+  const PAGE_W = 11906, PAGE_H = 16838, MARGIN = 1440;
+  const PAGE_MARGIN = { top: 1440, bottom: 993, left: 1440, right: 1440, header: 737, footer: 425 };
   const CW = PAGE_W - MARGIN * 2; // content width (twips)
+  const sc = (w) => Math.round(w * CW / 9638); // column widths were designed for the old 2 cm margins
   const twipToPx = (t) => t / 15;
 
   const run = (text, o = {}) => new D.TextRun({ text, font: o.symbol ? 'Segoe UI Symbol' : FONTS, size: o.size || 28, sizeComplexScript: o.size || 28, bold: o.bold, boldComplexScript: o.bold, color: o.color, underline: o.underline ? {} : undefined, break: o.break });
+  // o.body: body-text paragraph of the report style (Thai distributed, first line indented 1.27 cm)
   const para = (children, o = {}) => new D.Paragraph({ children: Array.isArray(children) ? children : [typeof children === 'string' ? run(children, o) : children],
-    alignment: o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0, line: o.line }, heading: o.heading, pageBreakBefore: o.pageBreak, keepNext: o.keepNext, indent: o.indent });
+    alignment: o.body ? D.AlignmentType.THAI_DISTRIBUTE : o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0, line: o.line ?? 240 }, heading: o.heading, pageBreakBefore: o.pageBreak, keepNext: o.keepNext,
+    indent: o.body ? { firstLine: 720 } : o.indent });
   const border = { style: D.BorderStyle.SINGLE, size: 4, color: '000000' };
   const borders = { top: border, bottom: border, left: border, right: border };
   const cell = (children, o = {}) => new D.TableCell({
@@ -748,8 +754,9 @@ async function exportWord(projectId, opts0, prog = () => {}) {
     margins: { top: 40, bottom: 40, left: 90, right: 90 }, width: o.w ? { size: o.w, type: D.WidthType.DXA } : undefined,
   });
   const table = (rows, widths) => new D.Table({ rows, columnWidths: widths, width: { size: widths.reduce((a, b) => a + b, 0), type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED });
-  const H1 = (t, pageBreak = true) => para([run(t, { size: 36, bold: true, color: '1F3A5F' })], { heading: D.HeadingLevel.HEADING_1, pageBreak, after: 160, keepNext: true });
-  const H2 = (t) => para([run(t, { size: 30, bold: true })], { heading: D.HeadingLevel.HEADING_2, before: 200, after: 100, keepNext: true });
+  // headings as in the report kit: H1 16 pt bold centred, H2 14 pt bold
+  const H1 = (t, pageBreak = true) => para([run(t, { size: 32, bold: true })], { heading: D.HeadingLevel.HEADING_1, align: D.AlignmentType.CENTER, pageBreak, after: 160, keepNext: true });
+  const H2 = (t) => para([run(t, { size: 28, bold: true })], { heading: D.HeadingLevel.HEADING_2, before: 160, after: 80, keepNext: true });
 
   const imgRun = async (blobOrCanvas, maxWpx, maxHpx, isCanvas) => {
     let blob, w, hh;
@@ -764,11 +771,11 @@ async function exportWord(projectId, opts0, prog = () => {}) {
   };
 
   const legend = legendOf(model);
-  const legendPara = () => para([run('สัญลักษณ์: ', { bold: true, size: 26 }), ...legend.flatMap(l => l.dashed ? [run('[ ┅ ]', { color: '1F3A5F', size: 24 }), run(` ${l.label}    `, { size: 26 })] : [run('●', { color: l.color.replace('#', ''), size: 30 }), run(` ${l.label}    `, { size: 26 })]),
+  const legendPara = () => para([run('สัญลักษณ์: ', { bold: true, size: 28 }), ...legend.flatMap(l => l.dashed ? [run('[ ┅ ]', { color: '1F3A5F', size: 24 }), run(` ${l.label}    `, { size: 28 })] : [run('●', { color: l.color.replace('#', ''), size: 30 }), run(` ${l.label}    `, { size: 28 })]),
     run('(วงกลม = จุด, สี่เหลี่ยม = พื้นที่)', { size: 24, color: '666666' })], { after: 120 });
 
   // ---------- card table ----------
-  const W6 = [1500, 1100, 1250, 1700, 2300, CW - 1500 - 1100 - 1250 - 1700 - 2300];
+  const W6 = [sc(1500), sc(1100), sc(1250), sc(1700), sc(2300)]; W6.push(CW - W6.reduce((a, b) => a + b, 0));
   const cardTable = async (cm) => {
     const rows = [];
     const lbl = (t) => cell(t, { fill: HEAD_FILL, span: 2, align: D.AlignmentType.CENTER, size: 28 });
@@ -820,10 +827,11 @@ async function exportWord(projectId, opts0, prog = () => {}) {
   };
 
   // ---------- sections ----------
+  const headText = `${opts.org ? opts.org + '  |  ' : ''}${reportTitle(opts)} โครงการ ${p.name}`; // header: 14 pt, 12 pt when long
   const portrait = (children, first = false) => ({
-    properties: { titlePage: !!(first && opts.cover), page: { size: { width: PAGE_W, height: PAGE_H }, margin: { top: MARGIN, bottom: MARGIN, left: MARGIN, right: MARGIN } } },
-    headers: { default: new D.Header({ children: [para([run(`${opts.org ? opts.org + '  |  ' : ''}${reportTitle(opts)} โครงการ ${p.name}`, { size: 22, color: '666666' })], { align: D.AlignmentType.RIGHT })] }) },
-    footers: { default: new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT, children: [new D.TextRun({ children: ['หน้า ', D.PageNumber.CURRENT], font: FONTS, size: 24, sizeComplexScript: 24, color: '666666' })] })] }) },
+    properties: { titlePage: !!(first && opts.cover), page: { size: { width: PAGE_W, height: PAGE_H }, margin: PAGE_MARGIN } },
+    headers: { default: new D.Header({ children: [para([run(headText, { size: headText.length > 75 ? 24 : 28 })], { align: D.AlignmentType.RIGHT })] }) },
+    footers: { default: new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT, children: [new D.TextRun({ children: ['หน้า ', D.PageNumber.CURRENT], font: FONTS, size: 24, sizeComplexScript: 24 })] })] }) },
     children,
   });
   const sections = [];
@@ -832,24 +840,25 @@ async function exportWord(projectId, opts0, prog = () => {}) {
 
   if (opts.cover) {
     body.push(para('', { after: 2000 }));
-    body.push(para([run(reportTitle(opts), { size: reportTitle(opts).length > 34 ? 44 : 52, bold: true, color: '1F3A5F' })], { align: D.AlignmentType.CENTER, after: 200 }));
-    body.push(para([run('ของโครงการ', { size: 36 })], { align: D.AlignmentType.CENTER, after: 120 }));
-    body.push(para([run(p.name, { size: 44, bold: true })], { align: D.AlignmentType.CENTER, after: 400 }));
+    // cover sizes as in the report kit: report title 26 pt, project 24 pt, details 14 pt
+    body.push(para([run(reportTitle(opts), { size: 52, bold: true })], { align: D.AlignmentType.CENTER, after: 200 }));
+    body.push(para([run('ของโครงการ', { size: 28 })], { align: D.AlignmentType.CENTER, after: 120 }));
+    body.push(para([run(p.name, { size: 48, bold: true })], { align: D.AlignmentType.CENTER, after: 400 }));
     if (p.coverBlobId) { const cb = await db.getBlob(p.coverBlobId); if (cb) body.push(para([await imgRun(cb, 460, 300)], { align: D.AlignmentType.CENTER, after: 400 })); }
     const info = [['รหัสงาน', p.code], ['ผู้ว่าจ้าง', p.client], ['สถานที่ตั้ง', p.location], ['ผู้ตรวจสอบ', p.inspector], ['วันที่ตรวจสอบ', thaiDateLong(p.inspectDate)], ['จำนวนตำแหน่งที่พบ', opts.noDefects ? '' : `${model.items.length} ตำแหน่ง`]].filter(r => r[1]);
-    info.forEach(([k, v]) => body.push(para([run(k + ' : ', { bold: true, size: 32 }), run(v, { size: 32 })], { align: D.AlignmentType.CENTER, after: 60 })));
-    if (opts.org) body.push(para([run(opts.org, { size: 32, bold: true, color: '1F3A5F' })], { align: D.AlignmentType.CENTER, before: 1200 }));
+    info.forEach(([k, v]) => body.push(para([run(k + ' : ', { bold: true, size: 28 }), run(v, { size: 28 })], { align: D.AlignmentType.CENTER, after: 60 })));
+    if (opts.org) body.push(para([run(opts.org, { size: 28, bold: true })], { align: D.AlignmentType.CENTER, before: 1200 }));
   }
   let firstHeading = !opts.cover;
 
   if (opts.summary) {
     body.push(H1('สรุปจำนวนความเสียหาย-ข้อบกพร่อง', !firstHeading)); firstHeading = false;
-    const Ws = [700, 1500, 3000, 1500, 900, CW - 700 - 1500 - 3000 - 1500 - 900];
+    const Ws = [sc(700), sc(1500), sc(3000), sc(1500), sc(900)]; Ws.push(CW - Ws.reduce((a, b) => a + b, 0));
     const rows = [new D.TableRow({ tableHeader: true, children: ['ลำดับ', 'โครงสร้าง/หมวด', 'หัวข้อความเสียหาย', 'ระดับสูงสุด', 'จำนวน', 'ตำแหน่งที่พบ'].map(t => cell(t, { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER })) })];
     model.groups.forEach(g => rows.push(new D.TableRow({ cantSplit: true, children: [
       cell(String(g.index), { align: D.AlignmentType.CENTER }), cell(g.element || '-'), cell(g.title),
       cell(g.worst.sevText || '-', { align: D.AlignmentType.CENTER, fill: g.worst.sev ? g.worst.color.replace('#', '') : undefined, color: g.worst.sev ? textOn(g.worst.color).replace('#', '') : undefined }),
-      cell(String(g.items.length), { align: D.AlignmentType.CENTER }), cell(g.items.map(i => i.no).join(', '), { size: 26 }),
+      cell(String(g.items.length), { align: D.AlignmentType.CENTER }), cell(g.items.map(i => i.no).join(', '), { size: 28 }),
     ] })));
     rows.push(new D.TableRow({ children: [cell('รวมทั้งหมด', { span: 4, bold: true, align: D.AlignmentType.RIGHT, fill: 'F2F2F2' }), cell(String(model.items.length), { bold: true, align: D.AlignmentType.CENTER, fill: 'F2F2F2' }), cell('ตำแหน่ง', { fill: 'F2F2F2' })] }));
     body.push(table(rows, Ws));
@@ -866,20 +875,20 @@ async function exportWord(projectId, opts0, prog = () => {}) {
       const pw = land ? lw : sw, ph = land ? sw : lw;
       const boxMm = [pw - 40, ph - 40 - (a4 ? 26 : 30)];
       const c = await planCanvas(floor, items, { boxMm, dpi: opts.planDpi || 300, markerScale: opts.marker });
-      const head = para([run(`แปลน${/^(ชั้น|แปลน)/.test(floor.name) ? '' : ' '}${floor.name.replace(/^แปลน\s*/, '')}`, { size: 34, bold: true, color: '1F3A5F' }), run(`   (${items.length} ตำแหน่ง)`, { size: 28, color: '666666' })],
+      const head = para([run(`แปลน${/^(ชั้น|แปลน)/.test(floor.name) ? '' : ' '}${floor.name.replace(/^แปลน\s*/, '')}`, { size: 28, bold: true }), run(`   (${items.length} ตำแหน่ง)`, { size: 28 })],
         { heading: D.HeadingLevel.HEADING_2, after: 120, keepNext: true });
       flush();
       const PGW = a4 ? 11906 : 16838, PGH = a4 ? 16838 : 23811;
       const mmPx = (v) => v / 25.4 * 96;
       sections.push({ ...portrait([head, para([await imgRun(c, mmPx(boxMm[0]), mmPx(boxMm[1]), true)], { align: D.AlignmentType.CENTER, after: 80 }), legendPara()]),
-        properties: { page: { size: { width: PGW, height: PGH, orientation: land ? D.PageOrientation.LANDSCAPE : D.PageOrientation.PORTRAIT }, margin: { top: MARGIN, bottom: MARGIN, left: MARGIN, right: MARGIN } } } });
+        properties: { page: { size: { width: PGW, height: PGH, orientation: land ? D.PageOrientation.LANDSCAPE : D.PageOrientation.PORTRAIT }, margin: { top: 1134, bottom: 1134, left: 1134, right: 1134, header: 567, footer: 425 } } } });
     }
   }
 
   if (opts.groups) {
     flush();
     body.push(H1('รายการความเสียหาย-ข้อบกพร่องแยกตามหัวข้อ', false));
-    body.push(para([run(`พบความเสียหาย-ข้อบกพร่องทั้งหมด ${model.items.length} ตำแหน่ง จำแนกได้ ${model.groups.length} หัวข้อ ดังนี้ (${opts.groupPhotos === Infinity ? 'แสดงรูปประกอบทั้งหมดของทุกตำแหน่ง' : `หัวข้อที่พบซ้ำหลายตำแหน่งแสดงรูปตัวอย่างไม่เกิน ${opts.groupPhotos} รูป`} และระบุตำแหน่งที่พบทั้งหมดไว้ท้ายตาราง)`)], { after: 160 }));
+    body.push(para([run(`พบความเสียหาย-ข้อบกพร่องทั้งหมด ${model.items.length} ตำแหน่ง จำแนกได้ ${model.groups.length} หัวข้อ ดังนี้ (${opts.groupPhotos === Infinity ? 'แสดงรูปประกอบทั้งหมดของทุกตำแหน่ง' : `หัวข้อที่พบซ้ำหลายตำแหน่งแสดงรูปตัวอย่างไม่เกิน ${opts.groupPhotos} รูป`} และระบุตำแหน่งที่พบทั้งหมดไว้ท้ายตาราง)`)], { after: 160, body: true }));
     for (let i = 0; i < model.groups.length; i++) {
       prog(`กำลังสร้างรายการ ${i + 1}/${model.groups.length}`, 0.5 + 0.25 * i / model.groups.length);
       const g = model.groups[i];
@@ -892,14 +901,14 @@ async function exportWord(projectId, opts0, prog = () => {}) {
   if (opts.table) {
     flush();
     body.push(H1('ตารางตำแหน่งความเสียหาย-ข้อบกพร่องทั้งหมด', false));
-    const Wt = [650, 1300, 1300, 3000, 1450, CW - 650 - 1300 - 1300 - 3000 - 1450];
-    const rows = [new D.TableRow({ tableHeader: true, children: ['ลำดับ', 'ชั้น/แปลน', 'โครงสร้าง/หมวด', 'หัวข้อความเสียหาย', 'ระดับ/เร่งด่วน', 'ขนาด/ตำแหน่ง'].map(t => cell(t, { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER, size: 26 })) })];
+    const Wt = [sc(650), sc(1300), sc(1300), sc(3000), sc(1450)]; Wt.push(CW - Wt.reduce((a, b) => a + b, 0));
+    const rows = [new D.TableRow({ tableHeader: true, children: ['ลำดับ', 'ชั้น/แปลน', 'โครงสร้าง/หมวด', 'หัวข้อความเสียหาย', 'ระดับ/เร่งด่วน', 'ขนาด/ตำแหน่ง'].map(t => cell(t, { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER, size: 28 })) })];
     for (const it of model.items) {
       const sz = [it.size || (it.area != null ? it.area.toFixed(2) + ' ตร.ม.' : ''), it.d.data?.grid].filter(Boolean).join(' / ');
       rows.push(new D.TableRow({ cantSplit: true, children: [
-        cell(it.no, { align: D.AlignmentType.CENTER, size: 26 }), cell(it.floorLabel, { size: 26 }), cell(it.element || '-', { size: 26 }), cell(it.title, { size: 26 }),
-        cell([it.sevText, it.urgText].filter(Boolean).join('/') || '-', { size: 26, align: D.AlignmentType.CENTER, fill: it.sev ? it.color.replace('#', '') : undefined, color: it.sev ? textOn(it.color).replace('#', '') : undefined }),
-        cell(sz || '-', { size: 26 }),
+        cell(it.no, { align: D.AlignmentType.CENTER, size: 28 }), cell(it.floorLabel, { size: 28 }), cell(it.element || '-', { size: 28 }), cell(it.title, { size: 28 }),
+        cell([it.sevText, it.urgText].filter(Boolean).join('/') || '-', { size: 28, align: D.AlignmentType.CENTER, fill: it.sev ? it.color.replace('#', '') : undefined, color: it.sev ? textOn(it.color).replace('#', '') : undefined }),
+        cell(sz || '-', { size: 28 }),
       ] }));
     }
     rows.push(new D.TableRow({ children: [cell(`รวมทั้งหมด ${model.items.length} ตำแหน่ง`, { span: 6, bold: true, align: D.AlignmentType.CENTER, fill: 'F2F2F2' })] }));
@@ -941,13 +950,14 @@ async function exportWord(projectId, opts0, prog = () => {}) {
     styles: {
       default: { document: { run: { font: FONTS, size: 28, sizeComplexScript: 28 } } },
       paragraphStyles: [
-        { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 36, sizeComplexScript: 36, bold: true, boldComplexScript: true, color: '1F3A5F' } },
-        { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 32, sizeComplexScript: 32, bold: true, boldComplexScript: true } },
+        { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 32, sizeComplexScript: 32, bold: true, boldComplexScript: true }, paragraph: { alignment: D.AlignmentType.CENTER, keepNext: true, keepLines: true } },
+        { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 28, sizeComplexScript: 28, bold: true, boldComplexScript: true }, paragraph: { keepNext: true, keepLines: true } },
       ],
     },
     sections,
   });
-  const blob = await D.Packer.toBlob(doc);
+  prog('กำลังจัดรูปแบบภาษาไทย', 0.99);
+  const blob = await thaiDocx(await D.Packer.toBlob(doc));
   download(blob, `${fileBase(p)} - ${reportFile(opts)}.docx`);
   toast('ส่งออก Word แล้ว', 'ok');
 }

@@ -3,6 +3,7 @@ import { db } from './db.js';
 import { $, $$, esc, h, modal, toast, download, loadScript, naturalCmp, safeName } from './utils.js';
 import { loadBundle } from './project.js';
 import { presentItems, positionNote, overheadLegend } from './overhead.js';
+import { thaiDocx } from './docx-thai.js';
 import { allTypes, typeDef, evalTest, LEVEL, levelColor, ROLES, fieldValueText, ensureCodes, codeOf } from './tests.js';
 
 const HEAD_FILL = 'C5D9F1';
@@ -221,11 +222,11 @@ async function exportWordTables(model, opts, prog) {
   const doc = new D.Document({
     creator: opts.org || 'Inspect Recorder', title: `ผลการทดสอบ ${p.name}`,
     styles: { default: { document: { run: { font: FONTS, size: 28, sizeComplexScript: 28 } } },
-      paragraphStyles: [{ id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 34, sizeComplexScript: 34, bold: true, boldComplexScript: true, color: '1F3A5F' } },
-        { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 30, sizeComplexScript: 30, bold: true, boldComplexScript: true } }] },
+      paragraphStyles: [{ id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 32, sizeComplexScript: 32, bold: true, boldComplexScript: true }, paragraph: { alignment: D.AlignmentType.CENTER, keepNext: true } },
+        { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { font: FONTS, size: 28, sizeComplexScript: 28, bold: true, boldComplexScript: true }, paragraph: { keepNext: true } }] },
     sections,
   });
-  download(await D.Packer.toBlob(doc), `${base(p)} - ผลทดสอบ${opts.subject ? ' ' + safeName(opts.subject) : ''}.docx`);
+  download(await thaiDocx(await D.Packer.toBlob(doc)), `${base(p)} - ผลทดสอบ${opts.subject ? ' ' + safeName(opts.subject) : ''}.docx`);
   toast('ส่งออกตารางผลทดสอบ (Word) แล้ว', 'ok');
 }
 
@@ -234,9 +235,10 @@ async function exportWordTables(model, opts, prog) {
 export async function testWordSections(model, opts, prog, D) {
   const { planCanvas } = await import('./export.js');
   const p = model.project;
-  const PW = 11906, PH = 16838, M = 1134;
+  const PW = 11906, PH = 16838, M = 1440; // report template: A4, 2.54 cm margins
+  const PMAR = { top: 1440, bottom: 993, left: 1440, right: 1440, header: 737, footer: 425 };
   const run = (text, o = {}) => new D.TextRun({ text: String(text ?? ''), font: o.symbol ? 'Segoe UI Symbol' : FONTS, size: o.size || 28, sizeComplexScript: o.size || 28, bold: o.bold, boldComplexScript: o.bold, color: o.color });
-  const para = (children, o = {}) => new D.Paragraph({ children: Array.isArray(children) ? children : [run(children, o)], alignment: o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0 }, heading: o.heading, keepNext: o.keepNext, pageBreakBefore: o.pageBreak });
+  const para = (children, o = {}) => new D.Paragraph({ children: Array.isArray(children) ? children : [run(children, o)], alignment: o.body ? D.AlignmentType.THAI_DISTRIBUTE : o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0, line: 240 }, heading: o.heading, keepNext: o.keepNext, pageBreakBefore: o.pageBreak, indent: o.body ? { firstLine: 720 } : undefined });
   const bd = { style: D.BorderStyle.SINGLE, size: 4, color: '000000' };
   const cell = (text, o = {}) => new D.TableCell({
     children: String(text ?? '').split('\n').map(l => para(l, { size: o.size || 24, bold: o.bold, align: o.align, color: o.color })),
@@ -246,10 +248,10 @@ export async function testWordSections(model, opts, prog, D) {
   });
   const table = (rows, widths) => new D.Table({ rows, columnWidths: widths, width: { size: widths.reduce((a, b) => a + b, 0), type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED });
   const headText = opts.headText || `${opts.org ? opts.org + '  |  ' : ''}ผลการทดสอบ โครงการ ${p.name}`;
-  const header = () => new D.Header({ children: [para([run(headText, { size: 22, color: '666666' })], { align: D.AlignmentType.RIGHT })] });
-  const footer = () => new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT, children: [new D.TextRun({ children: ['หน้า ', D.PageNumber.CURRENT], font: FONTS, size: 22, sizeComplexScript: 22, color: '666666' })] })] });
+  const header = () => new D.Header({ children: [para([run(headText, { size: headText.length > 75 ? 24 : 28 })], { align: D.AlignmentType.RIGHT })] });
+  const footer = () => new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT, children: [new D.TextRun({ children: ['หน้า ', D.PageNumber.CURRENT], font: FONTS, size: 24, sizeComplexScript: 24 })] })] });
   const section = (children, land) => ({
-    properties: { page: { size: { width: PW, height: PH, orientation: land ? D.PageOrientation.LANDSCAPE : D.PageOrientation.PORTRAIT }, margin: { top: M, bottom: M, left: M, right: M } } },
+    properties: { page: { size: { width: PW, height: PH, orientation: land ? D.PageOrientation.LANDSCAPE : D.PageOrientation.PORTRAIT }, margin: land ? { top: 1440, bottom: 993, left: 1134, right: 1134, header: 737, footer: 425 } : PMAR } },
     headers: { default: header() }, footers: { default: footer() }, children,
   });
   const imgRun = async (c, maxW, maxH) => {
@@ -257,8 +259,8 @@ export async function testWordSections(model, opts, prog, D) {
     const s = Math.min(maxW / c.width, maxH / c.height);
     return new D.ImageRun({ type: 'png', data: new Uint8Array(await blob.arrayBuffer()), transformation: { width: Math.round(c.width * s), height: Math.round(c.height * s) } });
   };
-  const H1 = (t) => para([run(t, { size: 34, bold: true, color: '1F3A5F' })], { heading: D.HeadingLevel.HEADING_1, after: 120, keepNext: true });
-  const H2 = (t) => para([run(t, { size: 30, bold: true })], { heading: D.HeadingLevel.HEADING_2, before: 120, after: 100, keepNext: true });
+  const H1 = (t) => para([run(t, { size: 32, bold: true })], { heading: D.HeadingLevel.HEADING_1, align: D.AlignmentType.CENTER, after: 120, keepNext: true });
+  const H2 = (t) => para([run(t, { size: 28, bold: true })], { heading: D.HeadingLevel.HEADING_2, before: 120, after: 80, keepNext: true });
   const sections = [];
   const merged = !!opts.testMerge;
   // one plan page per floor; `pending` = headings that open the chapter and should sit on the first plan page
@@ -276,7 +278,7 @@ export async function testWordSections(model, opts, prog, D) {
         properties: { page: { size: { width: a4 ? 11906 : 16838, height: a4 ? 16838 : 23811, orientation: pl ? D.PageOrientation.LANDSCAPE : D.PageOrientation.PORTRAIT }, margin: { top: M, bottom: M, left: M, right: M } } },
         headers: { default: header() }, footers: { default: footer() },
         children: [...pending.splice(0),
-          para([run(`${title} — ${f.name}`, { size: 30, bold: true })], { after: 80, keepNext: true }),
+          para([run(`${title} — ${f.name}`, { size: 28, bold: true })], { after: 80, keepNext: true }),
           para([await imgRun(c, mmPx(boxMm[0]), mmPx(boxMm[1]))], { align: D.AlignmentType.CENTER }),
           ...(items.some(i => i.over) ? [para([run(overheadLegend(model.project, items), { size: 22, color: '555555' })], { align: D.AlignmentType.CENTER })] : [])],
       });
@@ -289,29 +291,30 @@ export async function testWordSections(model, opts, prog, D) {
     const flexCols = tbl.columns.filter(c => !fixed[c.key]);
     const rest = CW - tbl.columns.filter(c => fixed[c.key]).reduce((s, c) => s + fixed[c.key], 0);
     const widths = tbl.columns.map(c => fixed[c.key] || Math.floor(rest / Math.max(1, flexCols.length)));
-    const rows = [new D.TableRow({ tableHeader: true, children: tbl.columns.map((c, i) => cell(colHead(c), { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER, size: 22, w: widths[i] })) })];
+    const fs = tbl.columns.length > 6 ? 24 : 28; // 14 pt as in the report; wide result tables 12 pt
+    const rows = [new D.TableRow({ tableHeader: true, children: tbl.columns.map((c, i) => cell(colHead(c), { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER, size: fs, w: widths[i] })) })];
     tbl.rows.forEach(r => rows.push(new D.TableRow({ cantSplit: true, children: tbl.columns.map((c, i) => {
       const v = r.cells[c.key];
       if (c.key === '_grade') {
         const col = levelColor(r.level);
         const colored = r.level !== 'none' && r.level !== 'info';
-        return cell(v || '-', { size: 22, align: D.AlignmentType.CENTER, fill: colored ? col.replace('#', '') : undefined, color: colored ? 'FFFFFF' : undefined, w: widths[i] });
+        return cell(v || '-', { size: fs, align: D.AlignmentType.CENTER, fill: colored ? col.replace('#', '') : undefined, color: colored ? 'FFFFFF' : undefined, w: widths[i] });
       }
-      return cell(v === '' || v == null ? '-' : v, { size: 22, align: ['_n', '_code'].includes(c.key) || typeof v === 'number' || !isNaN(+v) ? D.AlignmentType.CENTER : undefined, w: widths[i] });
+      return cell(v === '' || v == null ? '-' : v, { size: fs, align: ['_n', '_code'].includes(c.key) || typeof v === 'number' || !isNaN(+v) ? D.AlignmentType.CENTER : undefined, w: widths[i] });
     }) })));
     out.push(table(rows, widths));
     if (opts.criteria) {
       const counts = {};
       tbl.rows.forEach(r => { const k = r.grade || (r.level === 'none' ? 'ยังไม่บันทึกค่า' : LEVEL[r.level]?.text); counts[k] = (counts[k] || 0) + 1; });
-      out.push(para([run('สรุปผลการประเมิน: ', { bold: true, size: 26 }), run(Object.entries(counts).map(([k, n]) => `${k} ${n} จุด`).join(' ; '), { size: 26 })], { before: 120, after: 80 }));
-      out.push(para([run('เกณฑ์ที่ใช้ประเมิน', { bold: true, size: 26 })], { after: 40, keepNext: true }));
-      criteriaLines(t).forEach(l => out.push(para([run('• ' + l, { size: 24 })], { after: 20 })));
+      out.push(para([run('สรุปผลการประเมิน: ', { bold: true, size: 28 }), run(Object.entries(counts).map(([k, n]) => `${k} ${n} จุด`).join(' ; '), { size: 28 })], { before: 120, after: 80 }));
+      out.push(para([run('เกณฑ์ที่ใช้ประเมิน', { bold: true, size: 28 })], { after: 40, keepNext: true }));
+      criteriaLines(t).forEach(l => out.push(para([run('• ' + l, { size: 28 })], { after: 20 })));
       const br = bandRows(t);
       if (br.length) {
         const hasVar = br.some(b => b.variant);
-        const w2 = hasVar ? [2200, 3400, 3600, 1400] : [4400, 4200, 1400];
-        const hr = new D.TableRow({ tableHeader: true, children: [...(hasVar ? ['กลุ่ม'] : []), 'ช่วงค่า', 'ผลการประเมิน', 'ระดับ'].map((x, i) => cell(x, { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER, size: 22, w: w2[i] })) });
-        const rr = br.map(b => new D.TableRow({ children: [...(hasVar ? [b.variant] : []), b.range, b.label, LEVEL[b.level]?.text || ''].map((x, i) => cell(x, { size: 22, w: w2[i] })) }));
+        const w2 = (hasVar ? [2200, 3400, 3600, 1400] : [4400, 4200, 1400]).map(w => Math.floor(w * Math.min(1, (PW - 2 * M) / 10600)));
+        const hr = new D.TableRow({ tableHeader: true, children: [...(hasVar ? ['กลุ่ม'] : []), 'ช่วงค่า', 'ผลการประเมิน', 'ระดับ'].map((x, i) => cell(x, { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER, size: 28, w: w2[i] })) });
+        const rr = br.map(b => new D.TableRow({ children: [...(hasVar ? [b.variant] : []), b.range, b.label, LEVEL[b.level]?.text || ''].map((x, i) => cell(x, { size: 28, w: w2[i] })) }));
         out.push(para('', { after: 60 }), table([hr, ...rr], w2));
       }
     }
@@ -323,7 +326,7 @@ export async function testWordSections(model, opts, prog, D) {
     // one chapter: plans with every station (all codes), then a table per test type
     const inTypes = (s) => model.types.some(t => s.tests?.[t.id]);
     const sts = model.stations.filter(inTypes);
-    const pending = [H1(opts.testChapter || 'ผลการทดสอบ'), para([run(`จำนวนจุดทดสอบ ${sts.length} จุด • ${model.types.map(t => t.short).join(', ')}`, { size: 26, color: '555555' })], { after: 120 })];
+    const pending = [H1(opts.testChapter || 'ผลการทดสอบ'), para([run(`จำนวนจุดทดสอบ ${sts.length} จุด • ${model.types.map(t => t.short).join(', ')}`, { size: 28 })], { after: 120 })];
     if (opts.plans) {
       await planSections('ตำแหน่งจุดทดสอบ', (f) => sts.filter(s => model.floorOf(s)?.id === f.id).map(s => {
         const worst = model.types.filter(t => s.tests?.[t.id]).map(t => evalTest(p, s, t.id)?.level || 'none');
@@ -337,7 +340,7 @@ export async function testWordSections(model, opts, prog, D) {
       prog(`กำลังสร้างตาราง ${t.short}`, 0.1 + 0.85 * ti / model.types.length);
       const tbl = typeTable(model, t, { split: false, includeEmpty: opts.includeEmpty });
       const land = tbl.columns.length > 7;
-      const CW = (land ? PH : PW) - 2 * M;
+      const CW = land ? PH - 2 * 1134 : PW - 2 * M;
       sections.push(section([...pending.splice(0), H2(`${t.label} (${tbl.rows.length} จุด)`), ...tableBlock(t, tbl, CW)], land));
     }
     return sections;
@@ -348,8 +351,8 @@ export async function testWordSections(model, opts, prog, D) {
     prog(`กำลังสร้างตาราง ${t.short}`, 0.1 + 0.85 * ti / model.types.length);
     const tbl = typeTable(model, t, { split: false, includeEmpty: opts.includeEmpty });
     const land = tbl.columns.length > 7;
-    const CW = (land ? PH : PW) - 2 * M;
-    const pending = [H1(`ผลการทดสอบ: ${t.label}`), para([run(`จำนวน ${tbl.rows.length} จุด`, { size: 26, color: '555555' })], { after: 120 })];
+    const CW = land ? PH - 2 * 1134 : PW - 2 * M;
+    const pending = [H1(`ผลการทดสอบ: ${t.label}`), para([run(`จำนวน ${tbl.rows.length} จุด`, { size: 28 })], { after: 120 })];
     if (opts.plans) {
       await planSections(`ตำแหน่งจุดทดสอบ ${t.short}`, (f) => tbl.rows.filter(r => model.floorOf(r.station)?.id === f.id)
         .map(r => ({ d: { shape: 'point', pts: r.station.pts }, over: r.station._over, no: codeOf(r.station, t.id), color: stationColor(r.level) })), pending);

@@ -469,3 +469,18 @@ body:has(.ws-right:not(.closed)) .credit { right: calc(30% + 14px); }
 .qty-row .qty-unit button { padding: 4px 12px; }
 .toast.has-action { pointer-events: auto; display: flex; align-items: center; }
 .toast.has-action .btn { background: #fff; color: #1d2733; border-color: #fff; }
+/* dashboard: test averages */
+.db-h-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.db-seg { width: auto; }
+.db-seg button { padding: 3px 12px; font-size: 12.5px; white-space: nowrap; }
+.db-avgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 12px; }
+.db-avg { border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; }
+.db-avg td { white-space: nowrap; }
+.db-avg td:first-child { white-space: normal; }
+.db-avg .dt-head span { font-size: 12.5px; }
+.db-mini { display: inline-block; width: 70px; height: 8px; background: #eef1f5; border-radius: 4px; margin-right: 6px; vertical-align: middle; overflow: hidden; }
+.db-mini i { display: block; height: 100%; border-radius: 4px; }
+.db-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+.db-total td { font-weight: 700; border-top: 1px solid var(--line); }
+.db-note { font-size: 12px; color: var(--ink-3); margin-top: 8px; }
+.dash-export .db-seg { display: none; }
