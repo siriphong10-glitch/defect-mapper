@@ -9,6 +9,8 @@ import { prefixFor, nextCode, stationLevel, levelColor, typeDef, settingsOf, all
 import { buildTestPanel, stationChips, pickTypeSet, testSettingsEditor } from './test-panel.js';
 import { canOverhead, isOverhead, upperFloor, similarity, overheadView, joinName } from './overhead.js';
 import { renderDashboard, exportDashboardPng } from './dashboard.js';
+import { refsOf, refsReady, floorPinned, checklist } from './building.js';
+import { openBuilding3d } from './building3d.js';
 import './keypad.js';
 
 const ICON = {
@@ -231,6 +233,10 @@ async function renderDash() {
   const org = await db.getMeta('orgName', 'บริษัท เพอร์ฟอร์มแมกซ์ บิวดิ้ง เซอร์วิซ จำกัด');
   renderDashboard(box, {
     project: P(), floors: S.floors, defects: S.defects, tests: S.tests, editable: canEdit(), org,
+    onRefs: () => refsDialog(),
+    onOpen3d: () => openBuilding3d({ project: P(), floors: S.floors, defects: S.defects, tests: S.tests, editable: canEdit(),
+      onGoto: async (mode, floorId, itemId) => { await setMode(mode); if (floorId && floorId !== S.floorId) await selectFloor(floorId); if (itemId) { select(itemId); const d = selected(); if (d) centerOn(d); } },
+      saveView: async (v) => { P().view3d = v; if (canEdit()) await touch(P()); } }),
     onGoto: async (mode, floorId, itemId) => {
       await setMode(mode);
       if (floorId && floorId !== S.floorId) await selectFloor(floorId);
@@ -296,6 +302,7 @@ function renderTabs() {
     { label: '🖼 เปลี่ยนรูปแปลน (คงตำแหน่งเดิม)', fn: () => replaceFloorImage(f) },
     { label: '⧉ ทำสำเนาชั้น (ใช้แปลนเดียวกัน เช่น ชั้นทั่วไป)', fn: () => duplicateFloor(f) },
     { label: '⬆ ชั้นด้านบน / จัดตำแหน่งแปลนให้ตรงกัน', fn: () => alignDialog(f) },
+    { label: '⌖ จุดอ้างอิงร่วม (ภาพอาคาร 3 มิติ)', fn: () => refsDialog(f.id) },
     ...(i > 0 ? [{ label: '↑ ย้ายลำดับขึ้น', fn: () => moveFloor(f, -1) }] : []),
     ...(i < S.floors.length - 1 ? [{ label: '↓ ย้ายลำดับลง', fn: () => moveFloor(f, 1) }] : []),
     '-',
@@ -320,7 +327,7 @@ function floorPicker(anchor) {
     S.floors.forEach((f, i) => {
       if (q && !f.name.toLowerCase().includes(q.toLowerCase())) return;
       const n = curItems().filter(d => d.floorId === f.id).length;
-      const b = h(`<button class="${f.id === S.floorId ? 'on' : ''}"><span class="fi">${i + 1}</span><span class="fn">${esc(f.name)}</span><span class="cnt">${n}</span></button>`);
+      const b = h(`<button class="${f.id === S.floorId ? 'on' : ''}"><span class="fi">${i + 1}</span><span class="fn">${esc(f.name)}${refsReady(P()) && !f.notPlan ? (floorPinned(f) ? ' <span class="pin-ok" title="ตรึงจุดอ้างอิงร่วมแล้ว">✓</span>' : '') : ''}</span><span class="cnt">${n}</span></button>`);
       b.onclick = () => { dd.remove(); if (f.id !== S.floorId) selectFloor(f.id); };
       list.appendChild(b);
     });
@@ -402,7 +409,7 @@ async function duplicateFloor(f) {
   const name = await promptBox('ทำสำเนาชั้น (ใช้แปลนเดียวกัน)', `${f.name} (สำเนา)`, { label: 'ชื่อชั้นใหม่ เช่น ชั้น 5' });
   if (!name) return;
   const nf = { ...f, id: uid(), name, createdAt: Date.now() }; // same picture/PDF and scale, no points copied
-  delete nf.upId; delete nf.upAlign; // a new level has its own floor above
+  delete nf.upId; delete nf.upAlign; delete nf.sameLevel; // a new level has its own floor above (same sheet → same reference points)
   await db.put('floors', nf);
   const i = S.floors.indexOf(f);
   S.floors.splice(i + 1, 0, nf);
@@ -536,6 +543,137 @@ async function alignDialog(f) {
   $$('#alStep [data-s]', body).forEach(b => b.onclick = () => { active = +b.dataset.s; refresh(); });
   $('#alClear', body).onclick = () => { pairs = [[null, null], [null, null]]; active = 0; testPt = null; refresh(); };
   await loadUp();
+  return m;
+}
+
+// ---------------------------------------------------------------- shared reference points (3D building view)
+// Two points that exist on every floor (e.g. grid intersections) put all plans into one building frame.
+async function refsDialog(focusId = null) {
+  if (!S.floors.length) { toast('ยังไม่มีแปลน', 'error'); return; }
+  const r0 = refsOf(P());
+  const st = { names: [...r0.names], dist: r0.dist || '', storyH: r0.storyH };
+  // working copies per floor
+  const W = new Map(S.floors.map(f => [f.id, { pts: f.ref?.pts?.length === 2 ? JSON.parse(JSON.stringify(f.ref.pts)) : [null, null], sameLevel: !!f.sameLevel, notPlan: !!f.notPlan }]));
+  let cur = (S.floors.find(f => f.id === (focusId || S.floorId)) || S.floors[0]).id;
+  let active = 0;
+  const editable = canEdit();
+  const COLORS = ['#e11d48', '#2563eb'];
+  const nm = (i) => st.names[i].trim() || `R${i + 1}`;
+  const body = h(`<div class="refs-dlg">
+    <p class="hint" style="margin:0 0 8px">เลือกจุด 2 จุดที่อยู่ตรงกันทุกชั้น เช่น จุดตัดกริดที่มุมอาคาร 2 มุม (ให้อยู่ห่างกันมากที่สุด) แล้วคลิกตรึงจุดนั้นบนแปลนทุกแผ่น
+      โปรแกรมใช้จุดนี้วางแปลนทุกชั้นซ้อนกันในภาพอาคาร 3 มิติ และใช้เทียบตำแหน่งเหนือศีรษะระหว่างชั้นด้วย</p>
+    <div class="row" style="flex-wrap:wrap;gap:10px;align-items:flex-end">
+      <label class="fld" style="width:130px"><span>ชื่อจุดที่ 1</span><input class="inp" id="rfN0" placeholder="เช่น A-1" value="${esc(st.names[0])}"></label>
+      <label class="fld" style="width:130px"><span>ชื่อจุดที่ 2</span><input class="inp" id="rfN1" placeholder="เช่น F-8" value="${esc(st.names[1])}"></label>
+      <label class="fld" style="width:170px"><span>ระยะจริงระหว่าง 2 จุด (ม.)</span><input class="inp" id="rfD" type="number" min="0" step="0.01" inputmode="decimal" value="${st.dist}"></label>
+      <label class="fld" style="width:150px"><span>ความสูงชั้น (ม.) ทุกชั้น</span><input class="inp" id="rfH" type="number" min="0.5" step="0.1" inputmode="decimal" value="${st.storyH}"></label>
+    </div>
+    <div class="refs-grid">
+      <div class="refs-list"></div>
+      <div class="refs-plan">
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+          <b id="rfCap"></b><span class="seg" id="rfStep"><button type="button" data-s="0"></button><button type="button" data-s="1"></button></span>
+          <button class="btn sm ghost" id="rfClear" type="button">ล้างจุดชั้นนี้</button>
+          <select class="inp" id="rfCopy" style="width:auto;padding:3px 8px"></select>
+        </div>
+        <label class="ck" style="margin:0 0 4px"><input type="checkbox" id="rfSame"><span>เป็นแปลนแยกโซนของชั้นก่อนหน้า (วางที่ระดับเดียวกัน)</span></label>
+        <label class="ck" style="margin:0 0 6px"><input type="checkbox" id="rfNot"><span>ไม่ใช่แปลนพื้น (รูปด้าน / รูปตัด / แบบขยาย) — ไม่นำไปซ้อนในภาพ 3 มิติ</span></label>
+        <div id="rfPlan"></div>
+        <p class="hint" id="rfMsg" style="margin:6px 0 0"></p>
+      </div>
+    </div>
+  </div>`);
+  const pinnedW = (id) => { const w = W.get(id); return !w.notPlan && w.pts.every(Boolean); };
+  const drawList = () => {
+    const list = $('.refs-list', body); list.innerHTML = '';
+    const n = S.floors.filter(f => !W.get(f.id).notPlan).length, k = S.floors.filter(f => pinnedW(f.id)).length;
+    list.appendChild(h(`<div class="refs-sum">ตรึงแล้ว <b>${k}</b> / ${n} แปลน</div>`));
+    S.floors.forEach((f, i) => {
+      const w = W.get(f.id);
+      const b = h(`<button type="button" class="${f.id === cur ? 'on' : ''}"><span class="st ${w.notPlan ? 'np' : pinnedW(f.id) ? 'ok' : ''}">${w.notPlan ? '–' : pinnedW(f.id) ? '✓' : '○'}</span><span class="fn">${w.sameLevel && !w.notPlan ? '↳ ' : ''}${esc(f.name)}</span></button>`);
+      b.onclick = () => { cur = f.id; active = W.get(cur).pts[0] ? (W.get(cur).pts[1] ? 0 : 1) : 0; drawList(); loadPlan(); };
+      list.appendChild(b);
+      if (f.id === cur) requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest' }));
+    });
+  };
+  let mp = null;
+  const refresh = () => {
+    const w = W.get(cur), f = S.floors.find(x => x.id === cur);
+    $$('#rfStep [data-s]', body).forEach(b => { const i = +b.dataset.s; b.textContent = `${w.pts[i] ? '✓ ' : ''}${nm(i)}`; b.classList.toggle('on', i === active); b.disabled = w.notPlan; });
+    $('#rfCap', body).textContent = f.name;
+    $('#rfSame', body).checked = w.sameLevel; $('#rfNot', body).checked = w.notPlan;
+    $('#rfSame', body).disabled = !editable || S.floors.indexOf(f) === 0 || w.notPlan;
+    $('#rfNot', body).disabled = !editable;
+    mp?.setMarks(w.pts.flatMap((p, i) => p ? [{ pt: p, label: nm(i), color: COLORS[i] }] : []));
+    const twins = S.floors.filter(x => x.id !== cur && pinnedW(x.id));
+    $('#rfCopy', body).innerHTML = `<option value="">คัดลอกจุดจากชั้น…</option>${twins.map(x => `<option value="${x.id}">${esc(x.name)}${x.blobId === f.blobId ? ' (แปลนเดียวกัน)' : ''}</option>`).join('')}`;
+    $('#rfCopy', body).style.display = twins.length && editable && !w.notPlan ? '' : 'none';
+    $('#rfMsg', body).innerHTML = w.notPlan ? 'แผ่นนี้ไม่นำไปซ้อนในภาพ 3 มิติ'
+      : w.pts.every(Boolean) ? 'ตรึงครบแล้ว — คลิกปุ่มชื่อจุดแล้วคลิกบนแปลนเพื่อแก้ตำแหน่ง หรือเลือกชั้นถัดไปจากรายการด้านซ้าย'
+      : `คลิกตำแหน่งจุด <b>${esc(nm(active))}</b> บนแปลน • เลื่อนแปลนด้วยการลาก ซูมด้วยล้อเมาส์/สองนิ้ว`;
+  };
+  const loadPlan = async () => {
+    const f = S.floors.find(x => x.id === cur);
+    mp = miniPlan($('#rfPlan', body), await blobUrl(f.blobId), f, (pt) => {
+      const w = W.get(cur);
+      if (!editable || w.notPlan) return;
+      w.pts[active] = pt;
+      if (active === 0 && !w.pts[1]) active = 1;
+      else if (w.pts.every(Boolean)) {
+        // jump to the next floor that is not pinned yet
+        const nxt = S.floors.slice(S.floors.indexOf(f) + 1).find(x => !W.get(x.id).notPlan && !pinnedW(x.id));
+        if (nxt) { setTimeout(() => { cur = nxt.id; active = 0; drawList(); loadPlan(); }, 450); }
+      }
+      drawList(); refresh();
+    });
+    refresh();
+  };
+  $('#rfN0', body).oninput = (e) => { st.names[0] = e.target.value; refresh(); };
+  $('#rfN1', body).oninput = (e) => { st.names[1] = e.target.value; refresh(); };
+  $$('#rfStep [data-s]', body).forEach(b => b.onclick = () => { active = +b.dataset.s; refresh(); });
+  $('#rfClear', body).onclick = () => { if (!editable) return; W.get(cur).pts = [null, null]; active = 0; drawList(); refresh(); };
+  $('#rfCopy', body).onchange = (e) => { const src = W.get(e.target.value); if (src) { W.get(cur).pts = JSON.parse(JSON.stringify(src.pts)); drawList(); refresh(); } };
+  $('#rfSame', body).onchange = (e) => { W.get(cur).sameLevel = e.target.checked; drawList(); };
+  $('#rfNot', body).onchange = (e) => { W.get(cur).notPlan = e.target.checked; drawList(); refresh(); };
+  if (!editable) $$('input', body).forEach(i => { i.disabled = true; });
+  const m = modal({ title: 'จุดอ้างอิงร่วม (ภาพอาคาร 3 มิติ)', body, wide: true, actions: editable ? [
+    { label: 'ยกเลิก', value: null },
+    { label: 'บันทึก', kind: 'primary', onClick: async () => {
+      const dist = parseFloat($('#rfD', body).value), storyH = parseFloat($('#rfH', body).value) || 3;
+      const names = st.names.map(x => x.trim());
+      const anyPin = [...W.values()].some(w => w.pts.some(Boolean));
+      if (anyPin && (!names[0] || !names[1])) { toast('ตั้งชื่อจุดอ้างอิงให้ครบ 2 จุด', 'error'); return false; }
+      if (anyPin && !(dist > 0)) { toast('ใส่ระยะจริงระหว่าง 2 จุด (เมตร)', 'error'); return false; }
+      for (const f of S.floors) {
+        const w = W.get(f.id);
+        if (w.pts.some(Boolean) && !w.pts.every(Boolean)) { toast(`“${f.name}” ตรึงจุดไว้แค่จุดเดียว — ตรึงให้ครบ หรือกด “ล้างจุดชั้นนี้”`, 'error'); cur = f.id; drawList(); loadPlan(); return false; }
+        if (w.pts.every(Boolean) && !similarity([[w.pts[0], [0, 0]], [w.pts[1], [1, 0]]])) { toast(`“${f.name}” จุดทั้งสองอยู่ตำแหน่งเดียวกัน`, 'error'); return false; }
+      }
+      // floors that share the same sheet and were left empty get the same points
+      for (const f of S.floors) {
+        const w = W.get(f.id);
+        if (!w.notPlan && !w.pts.some(Boolean)) { const twin = S.floors.find(x => x.id !== f.id && x.blobId === f.blobId && pinnedW(x.id)); if (twin) w.pts = JSON.parse(JSON.stringify(W.get(twin.id).pts)); }
+      }
+      let changed = 0;
+      for (const f of S.floors) {
+        const w = W.get(f.id);
+        const before = JSON.stringify([f.ref || null, !!f.sameLevel, !!f.notPlan]);
+        if (w.pts.every(Boolean)) f.ref = { pts: w.pts.map(p => p.map(v => Math.round(v * 10) / 10)) }; else delete f.ref;
+        if (w.sameLevel) f.sameLevel = true; else delete f.sameLevel;
+        if (w.notPlan) f.notPlan = true; else delete f.notPlan;
+        if (JSON.stringify([f.ref || null, !!f.sameLevel, !!f.notPlan]) !== before) { await db.put('floors', f); changed++; }
+      }
+      P().refs = { names, dist: dist > 0 ? dist : null, storyH };
+      await touch(P());
+      const ck = checklist(P(), S.floors);
+      toast(ck.ready ? `บันทึกแล้ว — ตรึงครบ ${ck.pinned}/${ck.plans} แปลน เปิดภาพอาคาร 3 มิติได้ที่หน้าภาพรวม` : `บันทึกแล้ว — ตรึงแล้ว ${ck.pinned}/${ck.plans} แปลน (ต้องตั้งชื่อจุด ระยะ และตรึงอย่างน้อย 2 แปลน)`, 'ok', 4500);
+      renderRight(true); if (S.mode === 'overview') renderDash();
+      return true;
+    } },
+  ] : [{ label: 'ปิด', value: null }] });
+  $('.modal', m.el)?.classList.add('xwide');
+  drawList();
+  await loadPlan();
   return m;
 }
 

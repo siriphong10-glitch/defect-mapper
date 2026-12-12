@@ -5,6 +5,7 @@ import { presentItems, positionNote, overheadLegend } from './overhead.js';
 import { thaiDocx } from './docx-thai.js';
 import { buildTestModel, testWordSections, testPdfBlocks, addTestSheets } from './test-export.js';
 import { allTypes } from './tests.js';
+import { checklist } from './building.js';
 import { parseQty, repairQty, REPAIR_RULE } from './templates.js';
 import { TYPE_LABELS, fieldByRole, severityInfo, NO_SEVERITY_COLOR, textOn, fieldText, defectTitle, groupKey } from './templates.js';
 
@@ -409,6 +410,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
   const tTypes = tModel.types;
   const catCount = (c, floorIds) => defects.filter(d => catOf(project, d) === c && (!floorIds || floorIds.includes(d.floorId))).length;
   const prefCats = pref('cats', null);
+  const b3ok = checklist(project, floors).ready;
 
   const body = h(`<div>
     <div class="sec-title" style="margin-top:0">1. เลือกรูปแบบไฟล์</div>
@@ -440,6 +442,9 @@ export async function exportDialog(projectId, initialFmt = 'word') {
     <div class="exp-opts" data-for="excel">
       ${ckb('xlsSummary', 'เพิ่มชีต “สรุปตามหัวข้อ” และ “สรุปตามชั้น”', pref('xlsSummary', true))}
       ${ckb('xlsCoords', 'เพิ่มคอลัมน์พิกัดตำแหน่งบนแปลน (X, Y เป็น % ของแปลน)', pref('xlsCoords', false))}
+    </div>
+    <div class="exp-opts" data-for="word pdf image pack">
+      <label class="ck"><input type="checkbox" name="b3img" ${b3ok && pref('b3img', false) ? 'checked' : ''} ${b3ok ? '' : 'disabled'}><span>แนบภาพอาคาร 3 มิติ (มุมมองและตัวกรองที่ตั้งไว้ล่าสุด)<br><span class="hint">${b3ok ? 'Word/PDF: เพิ่มหน้าภาพอาคาร 3 มิติท้ายเล่ม • รูปแปลน/แพ็กข้อมูล: เพิ่มไฟล์ PNG' : 'ใช้ได้เมื่อตั้งจุดอ้างอิงร่วมครบ (เมนู “⋮ จัดการชั้น” → จุดอ้างอิงร่วม)'}</span></span></label>
     </div>
     <div class="exp-opts" data-for="pack">
       ${ckb('packAnnotated', 'แปลนที่ปักตำแหน่งแล้ว (สำหรับใส่ในรายงาน)', pref('packAnnotated', true))}
@@ -531,7 +536,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
           showUnchecked: ck('showUnchecked'), groupPhotos: ck('groupPhotosAll') ? Infinity : Math.max(0, Math.min(maxGroupPhotos, Math.round(+val('groupPhotos') || 0))), pointPhotos: Math.min(2, +val('pointPhotos')),
           org: val('org').trim(), marker: +val('marker'), imgHeader: ck('imgHeader'), imgType: val('imgType'), imgPaper: val('imgPaper'), planPaper: val('planPaper') || 'A3', planDpi: +val('planDpi'),
           xlsSummary: ck('xlsSummary'), xlsCoords: ck('xlsCoords'),
-          packAnnotated: ck('packAnnotated'), packPhotos: ck('packPhotos'), packOriginal: ck('packOriginal'),
+          packAnnotated: ck('packAnnotated'), packPhotos: ck('packPhotos'), packOriginal: ck('packOriginal'), b3: b3ok && ck('b3img'),
           sort: val('sort'), floorIds: c.floorIds,
           filter: { cats: c.cats, sevs: c.sevs.length === sevs.size + 1 ? [] : c.sevs, sort: val('sort') },
           testOpts: { plans: ck('tPlans'), criteria: ck('tCriteria'), includeEmpty: ck('tEmpty') },
@@ -543,6 +548,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
         if (['word', 'pdf'].includes(fmt) && c.cats.length && !(opts.cover || opts.summary || opts.plans || opts.groups || opts.table || opts.perPoint)) { toast('เลือกอย่างน้อย 1 ส่วน', 'error'); return false; }
         const { filter, floorIds, testOpts, ...keep } = opts;
         keep.groupPhotos = opts.groupPhotos === Infinity ? 'all' : opts.groupPhotos;
+        delete keep.b3; if (b3ok) keep.b3img = opts.b3;
         await db.setMeta('exportPrefs', { ...saved, ...keep, [fmt === 'pdf' ? 'coverPdf' : 'coverWord']: opts.cover, lastFormat: fmt,
           cats: c.cats, testsOn: c.testsOn, splitMode: c.mode, testMerge: c.testMerge, tPlans: testOpts.plans, tCriteria: testOpts.criteria, tEmpty: testOpts.includeEmpty });
         await db.setMeta('orgName', opts.org);
@@ -566,6 +572,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
               else ttypes.forEach(t => jobs.push({ ...opts, noDefects: true, filter: { ...opts.filter, cats: [] }, tests: { types: [t.id], merge: false }, title: `ผลการทดสอบ ${t.short}`, fileTitle: `ผลทดสอบ ${safeName(t.short)}` }));
             }
             if (!jobs.length) throw new Error('ไม่มีข้อมูลในหมวดที่เลือก');
+            jobs.forEach((j, i) => { j.b3 = opts.b3 && i === 0; });
             downloadCapture.files = [];
             try {
               for (let j = 0; j < jobs.length; j++) {
@@ -591,7 +598,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
             }
             await run1(one, prog);
           }
-          if (fmt === 'pack') await exportPack(projectId, prog, { original: opts.packOriginal, annotated: opts.packAnnotated, photos: opts.packPhotos });
+          if (fmt === 'pack') await exportPack(projectId, prog, { original: opts.packOriginal, annotated: opts.packAnnotated, photos: opts.packPhotos, b3: opts.b3 });
           return true;
         } catch (e) {
           console.error(e);
@@ -608,6 +615,22 @@ export async function exportDialog(projectId, initialFmt = 'word') {
 }
 
 const fileBase = (p) => safeName(`${p.code ? p.code + ' ' : ''}${p.name}`);
+
+// 3D building image (angle and filters saved from the screen); null when the reference points are not set
+export const B3_TITLE = 'ภาพอาคาร 3 มิติ แสดงตำแหน่งความเสียหายและผลทดสอบตามแนวความสูง';
+export async function building3dImage(projectId) {
+  const bundle = await loadBundle(projectId);
+  const { renderBuildingImage, canRender3d } = await import('./building3d.js');
+  if (!canRender3d(bundle)) return null;
+  const im = await renderBuildingImage(bundle, { w: 2800, h: 1600 });
+  if (!im) return null;
+  const r = bundle.project.refs || {};
+  im.note = `แปลนทุกชั้นวางซ้อนกันตามลำดับความสูง โดยตรึงตำแหน่งให้ตรงกันด้วยจุดอ้างอิงร่วม ${r.names?.[0] || 'R1'} และ ${r.names?.[1] || 'R2'} `
+    + 'สัญลักษณ์วงกลมแทนความเสียหาย (สีตามระดับความเสียหาย) สี่เหลี่ยมแทนจุดทดสอบ (สีตามผลการประเมิน) '
+    + `และเส้นแนวดิ่งแสดงตำแหน่งที่พบซ้ำตั้งแต่ 2 ชั้นขึ้นไป${im.stacks ? ` ซึ่งมีทั้งหมด ${im.stacks} แนว` : ''}`
+    + (im.pinned < im.plans ? ` (ตรึงจุดอ้างอิงแล้ว ${im.pinned} จาก ${im.plans} แปลน แปลนที่เหลือแสดงเป็นกรอบเส้นประโดยไม่มีข้อมูล)` : '');
+  return im;
+}
 
 // =====================================================================================
 // Images
@@ -628,6 +651,11 @@ async function exportImages(projectId, opts, prog = () => {}) {
         foot: (opts.org || '') })).canvas;
     const jpg = opts.imgType === 'jpg';
     outs.push({ name: `${String(i + 1).padStart(2, '0')} ${safeName(floor.name)}.${jpg ? 'jpg' : 'png'}`, blob: await canvasBlob(c, jpg ? 'image/jpeg' : 'image/png', 0.92) });
+  }
+  if (opts.b3) {
+    prog('กำลังสร้างภาพอาคาร 3 มิติ', 0.97);
+    const im = await building3dImage(projectId);
+    if (im) outs.push({ name: `${String(outs.length + 1).padStart(2, '0')} ภาพอาคาร 3 มิติ.png`, blob: im.blob });
   }
   if (outs.length === 1) download(outs[0].blob, `${fileBase(model.project)} - ${outs[0].name}`);
   else {
@@ -743,7 +771,7 @@ async function exportWord(projectId, opts0, prog = () => {}) {
   const run = (text, o = {}) => new D.TextRun({ text, font: o.symbol ? 'Segoe UI Symbol' : FONTS, size: o.size || 28, sizeComplexScript: o.size || 28, bold: o.bold, boldComplexScript: o.bold, color: o.color, underline: o.underline ? {} : undefined, break: o.break });
   // o.body: body-text paragraph of the report style (Thai distributed, first line indented 1.27 cm)
   const para = (children, o = {}) => new D.Paragraph({ children: Array.isArray(children) ? children : [typeof children === 'string' ? run(children, o) : children],
-    alignment: o.body ? D.AlignmentType.THAI_DISTRIBUTE : o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0, line: o.line ?? 240 }, heading: o.heading, pageBreakBefore: o.pageBreak, keepNext: o.keepNext,
+    alignment: o.body ? D.AlignmentType.THAI_DISTRIBUTE : o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0, line: o.line ?? 240, lineRule: D.LineRuleType?.AUTO ?? 'auto' }, heading: o.heading, pageBreakBefore: o.pageBreak, keepNext: o.keepNext,
     indent: o.body ? { firstLine: 720 } : o.indent });
   const border = { style: D.BorderStyle.SINGLE, size: 4, color: '000000' };
   const borders = { top: border, bottom: border, left: border, right: border };
@@ -940,6 +968,15 @@ async function exportWord(projectId, opts0, prog = () => {}) {
         headText: `${opts.org ? opts.org + '  |  ' : ''}${reportTitle(opts)} โครงการ ${p.name}` }, prog, D);
       if (sections.length === 1 && opts.cover) { /* cover page stays alone */ }
       sections.push(...ts);
+    }
+  }
+  if (opts.b3 && sections.length) {
+    prog('กำลังสร้างภาพอาคาร 3 มิติ', 0.95);
+    const im = await building3dImage(projectId);
+    if (im) {
+      const LW = 16838, LH = 11906, LM = 1134, cw = (LW - 2 * LM) / 15;
+      sections.push({ ...portrait([H1(B3_TITLE, false), para([await imgRun(im.blob, cw, 460)], { align: D.AlignmentType.CENTER, after: 120 }), para([run(im.note)], { body: true })]),
+        properties: { page: { size: { width: LH, height: LW, orientation: D.PageOrientation.LANDSCAPE }, margin: { top: LM, bottom: LM, left: LM, right: LM, header: 567, footer: 425 } } } });
     }
   }
   if (!sections.length) throw new Error('ไม่มีข้อมูลในหมวดที่เลือก');
@@ -1162,6 +1199,14 @@ async function exportPdf(projectId, opts0, prog = () => {}) {
     const tm = await testModelFor(projectId, opts);
     if (tm.types.length) blocks.push(...await testPdfBlocks(tm, { ...opts.testOpts, testMerge: opts.tests.merge, org: opts.org, planPaper: opts.planPaper, planDpi: opts.planDpi, marker: opts.marker }, urls, prog, { planPage, canvasBlob }));
   }
+  if (opts.b3 && blocks.length) {
+    prog('กำลังสร้างภาพอาคาร 3 มิติ', 0.86);
+    const im = await building3dImage(projectId);
+    if (im) {
+      const u = URL.createObjectURL(im.blob); urls.b3 = u;
+      blocks.push({ page: 'land', html: `<h1>${esc(B3_TITLE)}</h1><img src="${u}" style="display:block;width:100%;margin:0 auto 6px"><p style="text-indent:1.27cm;text-align:justify">${esc(im.note)}</p>` });
+    }
+  }
   if (!blocks.length) throw new Error('ไม่มีข้อมูลในหมวดที่เลือก');
   const headText = `${opts.org ? opts.org + '  |  ' : ''}${reportTitle(opts)} โครงการ ${p.name}`;
   if (opts.direct) { // no preview: build the pages off-screen and hand over the file (used when exporting several files at once)
@@ -1316,6 +1361,11 @@ export async function exportPack(projectId, prog = () => {}, popts = {}) {
       const { testsReport } = await import('./test-export.js');
       report.tests = testsReport(p, floors, stations);
       report.totals.testPoints = stations.length;
+    }
+    if (po.b3) {
+      prog('กำลังสร้างภาพอาคาร 3 มิติ', 0.85);
+      const im = await building3dImage(projectId);
+      if (im) { zip.file('plans/building-3d.png', im.blob); report.building3d = { image: 'plans/building-3d.png', note: im.note, referencePoints: p.refs || null }; }
     }
     zip.file('report.json', JSON.stringify(report, null, 2));
     zip.file('README.md', packReadme(model));

@@ -36,6 +36,9 @@ export function similarity(pairs) {
 }
 
 export function alignmentOf(lower, upper) {
+  // both sheets pinned to the shared reference points (3D building view) → use those first
+  const pin = (f) => f && !f.notPlan && f.ref?.pts?.length === 2 && f.ref.pts.every(p => Array.isArray(p));
+  if (pin(lower) && pin(upper)) { const T = similarity([[lower.ref.pts[0], upper.ref.pts[0]], [lower.ref.pts[1], upper.ref.pts[1]]]); if (T) return T; }
   const al = lower?.upAlign;
   if (al && al.floorId === upper?.id && al.pairs?.length === 2) return similarity(al.pairs);
   return null;

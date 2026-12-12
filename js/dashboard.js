@@ -2,6 +2,7 @@
 import { $, $$, esc, h, toast, download, loadScript, naturalCmp, safeName, thaiDateLong, polyArea } from './utils.js';
 import { fieldByRole, severityInfo, NO_SEVERITY_COLOR, defectTitle, TYPE_LABELS } from './templates.js';
 import { presentItems, overheadView, isOverhead } from './overhead.js';
+import { checklist, refsOf } from './building.js';
 import { allTypes, evalTest, LEVEL, levelColor, codeOf, stationLabel, typeDef } from './tests.js';
 
 const NAVY = '#2c5282';
@@ -210,6 +211,7 @@ export function renderDashboard(root, ctx) {
             </tbody></table></div>`;
         }).join('')}</div>
         <div class="db-note">ค่าเฉลี่ยคิดจากจุดที่บันทึกผลแล้วเท่านั้น${st.averages.some(a => a.t.id === 'upv') ? ' • ระดับคุณภาพ UPV ในตารางนี้ประเมินจากค่าเฉลี่ยของกลุ่ม ใช้ดูภาพรวมเท่านั้น ผลรายจุดดูในตารางผลการทดสอบ' : ''}</div></section>` : ''}
+      ${b3Card(ctx)}
       <section class="db-card"><h3>การลงพื้นที่ (จำนวนจุดที่บันทึกต่อวัน)</h3>
         ${st.days.map(d => `<div class="db-row" title="${d.day}: ความเสียหาย ${d.defects} • ทดสอบ ${d.tests}"><span class="db-lab">${new Date(d.day + 'T00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })}</span>
           ${stacked([{ n: d.defects, color: NAVY, label: 'ความเสียหาย' }, { n: d.tests, color: '#0f766e', label: 'จุดทดสอบ' }].filter(s => s.n), d.defects + d.tests, dayMax)}<span class="db-val">${d.defects + d.tests}</span></div>`).join('') || '<p class="muted">ยังไม่มีข้อมูล</p>'}
@@ -230,7 +232,31 @@ export function renderDashboard(root, ctx) {
   root.appendChild(el);
   $$('[data-floor]', el).forEach(r => r.onclick = () => ctx.onGoto('defect', r.dataset.floor));
   $$('#dashGroup [data-g]', el).forEach(b => b.onclick = () => { try { localStorage.setItem('dm_dash_group', b.dataset.g); } catch { /* */ } renderDashboard(root, ctx); });
+  if ($('#db3Open', el)) $('#db3Open', el).onclick = () => ctx.onOpen3d?.();
+  if ($('#db3Refs', el)) $('#db3Refs', el).onclick = () => ctx.onRefs?.();
   $$('[data-goto]', el).forEach(a => a.onclick = (e) => { e.preventDefault(); ctx.onGoto(a.dataset.mode, a.dataset.fl, a.dataset.goto); });
+}
+
+// 3D building view: shown once the shared reference points are set and 2+ plans are pinned;
+// until then a short checklist of what is missing (team only, not in the exported PNG)
+function b3Card(ctx) {
+  const ck = checklist(ctx.project, ctx.floors || []);
+  if (!ck.plans) return '';
+  const r = refsOf(ctx.project);
+  if (ck.ready) {
+    return `<section class="db-card wide team-only db-3d"><h3 class="db-h-row"><span>ภาพอาคาร 3 มิติ <small>(ซ้อนแปลนทุกชั้นเพื่อดูตำแหน่งความเสียหายและผลทดสอบตามแนวความสูง)</small></span>
+      <span><button class="btn sm primary" id="db3Open" type="button">⬚ เปิดภาพอาคาร 3 มิติ</button>${ctx.editable ? ' <button class="btn sm ghost" id="db3Refs" type="button">⌖ จุดอ้างอิงร่วม</button>' : ''}</span></h3>
+      <div class="db-note" style="margin-top:0">จุดอ้างอิง ${esc(r.names[0])} – ${esc(r.names[1])} ระยะ ${r.dist} ม. • ตรึงแล้ว ${ck.pinned}/${ck.plans} แปลน${ck.missing.length ? ` • ยังไม่ตรึง: ${ck.missing.slice(0, 8).map(f => esc(f.name)).join(', ')}${ck.missing.length > 8 ? ` และอีก ${ck.missing.length - 8}` : ''} (แสดงเป็นแผ่นโปร่งใส ไม่มีข้อมูล)` : ''}</div></section>`;
+  }
+  if (!ctx.editable) return '';
+  const item = (ok, text) => `<li class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${text}</li>`;
+  return `<section class="db-card wide team-only db-3d"><h3 class="db-h-row"><span>ภาพอาคาร 3 มิติ <small>(ใช้ได้เมื่อตั้งค่าครบ)</small></span>
+    <button class="btn sm primary" id="db3Refs" type="button">⌖ ตั้งจุดอ้างอิงร่วม</button></h3>
+    <ul class="db-check">
+      ${item(!!(r.names[0].trim() && r.names[1].trim()), 'ตั้งชื่อจุดอ้างอิง 2 จุดที่ตรงกันทุกชั้น (เช่น จุดตัดกริดมุมอาคาร)')}
+      ${item(r.dist > 0, 'ใส่ระยะจริงระหว่าง 2 จุด (เมตร)')}
+      ${item(ck.pinned >= 2, `ตรึงจุดบนแปลนอย่างน้อย 2 แปลน (ตอนนี้ ${ck.pinned}/${ck.plans})`)}
+    </ul></section>`;
 }
 
 function gapList(title, items) {

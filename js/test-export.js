@@ -100,6 +100,8 @@ export async function exportTestsDialog(projectId) {
   const { project, floors } = model0;
   if (!model0.stations.length) { toast('ยังไม่มีจุดทดสอบในโครงการนี้', 'error'); return; }
   const prefs = await db.getMeta('testExportPrefs', {});
+  const { checklist } = await import('./building.js');
+  const b3ok = checklist(project, floors).ready;
   const org = await db.getMeta('orgName', DEFAULT_ORG);
   const body = h(`<div>
     <div class="sec-title" style="margin-top:0">1. เลือกรูปแบบไฟล์</div>
@@ -117,13 +119,14 @@ export async function exportTestsDialog(projectId) {
       <label class="ck" data-w><input type="checkbox" name="criteria" ${prefs.criteria !== false ? 'checked' : ''}><span>ตารางเกณฑ์ประเมินที่ใช้ และสรุปจำนวนตามผลประเมิน</span></label>
       <label class="fld" data-w style="margin-top:6px;max-width:300px"><span>ความละเอียดแปลน</span><select name="planDpi" class="inp"><option value="200" ${prefs.planDpi == 200 ? 'selected' : ''}>200 dpi (ไฟล์เล็กกว่า)</option><option value="300" ${prefs.planDpi != 200 ? 'selected' : ''}>300 dpi (คมที่สุด)</option></select></label>
       <label class="fld" data-w style="margin-top:6px;max-width:300px"><span>ขนาดหน้าแปลน</span><select name="planPaper" class="inp"><option value="A3" ${prefs.planPaper !== 'A4' ? 'selected' : ''}>A3 (แปลนใหญ่ อ่านง่าย)</option><option value="A4" ${prefs.planPaper === 'A4' ? 'selected' : ''}>A4 (ทั้งเล่มขนาดเดียวกัน)</option></select></label>
+      <label class="ck" data-b3><input type="checkbox" name="b3img" ${b3ok && prefs.b3img ? 'checked' : ''} ${b3ok ? '' : 'disabled'}><span>แนบภาพอาคาร 3 มิติ (มุมมองและตัวกรองที่ตั้งไว้ล่าสุด)<br><span class="hint">${b3ok ? 'Word: เพิ่มหน้าท้ายเล่ม • CSV: เพิ่มไฟล์ PNG ในไฟล์ .zip' : 'ใช้ได้เมื่อตั้งจุดอ้างอิงร่วมครบ (เมนู “⋮ จัดการชั้น” → จุดอ้างอิงร่วม)'}</span></span></label>
       <label class="fld" data-w style="margin-top:6px"><span>ชื่อหน่วยงานผู้จัดทำ (หัวกระดาษ)</span><input type="text" name="org" value="${esc(org)}"></label>
     </div>
     <div class="fld"><span>ชั้น / แปลน</span><div class="floor-picks">${floors.map(f => `<label class="chip on"><input type="checkbox" name="tfloor" value="${f.id}" checked>${esc(f.name)}</label>`).join('')}</div></div>
     <div id="expProg" style="display:none"><p class="muted" id="expMsg" style="margin:10px 0 0"></p><div class="progress"><div id="expBar"></div></div></div>
   </div>`);
   $$('.floor-picks .chip', body).forEach(c => $('input', c).onchange = (e) => c.classList.toggle('on', e.target.checked));
-  const sync = () => { const f = $('[name=tfmt]:checked', body).value; $$('[data-w]', body).forEach(x => { x.style.display = f === 'word' ? '' : 'none'; }); };
+  const sync = () => { const f = $('[name=tfmt]:checked', body).value; $$('[data-w]', body).forEach(x => { x.style.display = f === 'word' ? '' : 'none'; }); $$('[data-b3]', body).forEach(x => { x.style.display = f === 'excel' ? 'none' : ''; }); };
   $$('[name=tfmt]', body).forEach(r => r.onchange = sync); sync();
   modal({
     title: `ส่งออกผลทดสอบ — ${project.name}`, body, wide: true,
@@ -134,9 +137,10 @@ export async function exportTestsDialog(projectId) {
         floorIds: $$('[name=tfloor]:checked', b).map(x => x.value),
         includeEmpty: $('[name=includeEmpty]', b).checked, plans: $('[name=plans]', b).checked, criteria: $('[name=criteria]', b).checked,
         org: $('[name=org]', b).value.trim(), planDpi: +$('[name=planDpi]', b).value, planPaper: $('[name=planPaper]', b).value,
+        b3img: b3ok && $('[name=b3img]', b).checked, projectId,
       };
       if (!opts.types.length || !opts.floorIds.length) { toast('เลือกการทดสอบและชั้นอย่างน้อยอย่างละ 1', 'error'); return false; }
-      await db.setMeta('testExportPrefs', opts); await db.setMeta('orgName', opts.org);
+      { const { projectId: _pid, ...keep } = opts; await db.setMeta('testExportPrefs', keep); } await db.setMeta('orgName', opts.org);
       $('#expProg', b).style.display = '';
       const prog = (m, f) => { $('#expMsg', b).textContent = m; if (f != null) $('#expBar', b).style.width = Math.round(f * 100) + '%'; };
       try {
@@ -163,6 +167,7 @@ function toCsv(tbl) {
 }
 async function exportCsv(model, opts) {
   const files = model.types.map(t => ({ name: `${safeName(t.short)}.csv`, text: toCsv(typeTable(model, t, { split: true, includeEmpty: opts.includeEmpty })) }));
+  if (opts.b3img) { const { building3dImage } = await import('./export.js'); const im = await building3dImage(opts.projectId); if (im) files.push({ name: 'ภาพอาคาร 3 มิติ.png', text: im.blob }); }
   if (files.length === 1) download(new Blob([files[0].text], { type: 'text/csv;charset=utf-8' }), `${base(model.project)} - ผลทดสอบ ${files[0].name}`);
   else {
     await loadScript('vendor/jszip.min.js');
@@ -218,6 +223,23 @@ async function exportWordTables(model, opts, prog) {
   const D = window.docx;
   const p = model.project;
   const sections = await testWordSections(model, opts, prog, D);
+  if (opts.b3img) {
+    prog('กำลังสร้างภาพอาคาร 3 มิติ', 0.93);
+    const { building3dImage, B3_TITLE } = await import('./export.js');
+    const im = await building3dImage(opts.projectId);
+    if (im) {
+      const LW = 16838, LH = 11906, LM = 1134, cw = (LW - 2 * LM) / 15;
+      const R = (t, o = {}) => new D.TextRun({ text: t, font: FONTS, size: o.size || 28, sizeComplexScript: o.size || 28, bold: o.bold, boldComplexScript: o.bold });
+      const s0 = sections[sections.length - 1];
+      sections.push({ headers: s0?.headers, footers: s0?.footers,
+        properties: { page: { size: { width: LH, height: LW, orientation: D.PageOrientation.LANDSCAPE }, margin: { top: LM, bottom: LM, left: LM, right: LM, header: 567, footer: 425 } } },
+        children: [
+          new D.Paragraph({ heading: D.HeadingLevel.HEADING_1, alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: [R(B3_TITLE, { size: 32, bold: true })] }),
+          new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 120 }, children: [new D.ImageRun({ type: 'png', data: new Uint8Array(await im.blob.arrayBuffer()), transformation: { width: Math.round(Math.min(cw, 460 * im.w / im.h)), height: Math.round(Math.min(cw, 460 * im.w / im.h) * im.h / im.w) } })] }),
+          new D.Paragraph({ alignment: D.AlignmentType.THAI_DISTRIBUTE, indent: { firstLine: 720 }, children: [R(im.note)] }),
+        ] });
+    }
+  }
   prog('กำลังรวมไฟล์ Word', 0.97);
   const doc = new D.Document({
     creator: opts.org || 'Inspect Recorder', title: `ผลการทดสอบ ${p.name}`,
@@ -238,7 +260,7 @@ export async function testWordSections(model, opts, prog, D) {
   const PW = 11906, PH = 16838, M = 1440; // report template: A4, 2.54 cm margins
   const PMAR = { top: 1440, bottom: 993, left: 1440, right: 1440, header: 737, footer: 425 };
   const run = (text, o = {}) => new D.TextRun({ text: String(text ?? ''), font: o.symbol ? 'Segoe UI Symbol' : FONTS, size: o.size || 28, sizeComplexScript: o.size || 28, bold: o.bold, boldComplexScript: o.bold, color: o.color });
-  const para = (children, o = {}) => new D.Paragraph({ children: Array.isArray(children) ? children : [run(children, o)], alignment: o.body ? D.AlignmentType.THAI_DISTRIBUTE : o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0, line: 240 }, heading: o.heading, keepNext: o.keepNext, pageBreakBefore: o.pageBreak, indent: o.body ? { firstLine: 720 } : undefined });
+  const para = (children, o = {}) => new D.Paragraph({ children: Array.isArray(children) ? children : [run(children, o)], alignment: o.body ? D.AlignmentType.THAI_DISTRIBUTE : o.align, spacing: { before: o.before ?? 0, after: o.after ?? 0, line: 240, lineRule: D.LineRuleType?.AUTO ?? 'auto' }, heading: o.heading, keepNext: o.keepNext, pageBreakBefore: o.pageBreak, indent: o.body ? { firstLine: 720 } : undefined });
   const bd = { style: D.BorderStyle.SINGLE, size: 4, color: '000000' };
   const cell = (text, o = {}) => new D.TableCell({
     children: String(text ?? '').split('\n').map(l => para(l, { size: o.size || 24, bold: o.bold, align: o.align, color: o.color })),
