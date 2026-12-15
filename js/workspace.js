@@ -63,6 +63,8 @@ export async function openWorkspace(root, projectId) {
   await selectFloor(S.floorId, true);
   if (S.mode === 'overview') renderDash();
   startPolling();
+  // มีจุดทดสอบ Total Station: เตรียมโปรแกรมและข้อมูลกล้องไว้ในเครื่องเงียบ ๆ ตอนยังมีสัญญาณ (เปิดหมุดได้ทันที / ใช้ได้ตอนไม่มีสัญญาณ)
+  if (navigator.onLine && S.tests.some(t => t.tests?.tsCrack || t.tests?.tsBeam)) setTimeout(() => import('./tscm.js').then(m => m.prepare(P(), { quiet: true })).catch(() => {}), 2500);
   return true;
 }
 
@@ -202,6 +204,7 @@ function renderShell() {
       '-'] : []),
     { label: `👤 ชื่อผู้บันทึก: ${localStorage.getItem('dm_user') || '(ยังไม่ได้ตั้ง)'}`, fn: async () => { const n = await promptBox('ชื่อผู้บันทึก', localStorage.getItem('dm_user') || '', { label: 'ใช้แสดงในหน้าภาพรวมว่าใครบันทึกจุดไหน' }); if (n) { localStorage.setItem('dm_user', n); toast('บันทึกชื่อแล้ว', 'ok'); } } },
     { label: '⤓ ส่งออกแพ็กข้อมูล / สำรอง (.zip)', fn: async () => { const { exportPack } = await import('./export.js'); exportPack(P().id); } },
+    { label: '📐 เตรียมข้อมูลกล้องไว้ใช้หน้างาน (ใช้ได้แม้ไม่มีสัญญาณ)', fn: async () => { toast('กำลังดึงโปรแกรมและข้อมูลกล้อง…'); try { const m = await import('./tscm.js'); await m.prepare(P()); } catch (e) { toast('เตรียมไม่สำเร็จ: ' + e.message, 'error', 5000); } } },
   ]);
   $('#lfilter').oninput = (e) => { S.filter = e.target.value; renderList(); };
   $$('#lScope [data-scope]').forEach(b => b.onclick = () => {

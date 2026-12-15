@@ -37,6 +37,8 @@ async function route() {
   }
 }
 window.addEventListener('hashchange', route);
+// ข้อมูลกล้อง Total Station ที่ยังค้างส่ง (เช่น ปิดแอปตอนไม่มีสัญญาณ) — ส่งต่อทันทีที่เปิดแอป
+try { if ((JSON.parse(localStorage.getItem('tscm-outbox') || '[]')).length) import('./tscm.js').then(m => m.startSender()); } catch { /* */ }
 
 // ---------------- home ----------------
 let lastPull = 0, remoteCounts = {}, homeTimer = null;
