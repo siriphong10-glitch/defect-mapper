@@ -86,7 +86,7 @@ export function buildTestPanel(box, ctx) {
           <button class="icon-btn edit-only" data-rm title="ลบการทดสอบนี้ออกจากจุด">✕</button></div>
         <div class="err tcode-err"></div>
         ${t.locationFirst ? '<div class="hint" style="margin:-2px 0 6px">ปักตำแหน่งไว้ก่อน บันทึกค่าภายหลังได้</div>' : ''}
-        <div class="tfields"></div><div class="tres"></div></div>`);
+        <div class="tfields"></div>${t.tscm ? `<div class="ts-open"><button class="btn sm primary" data-ts>📐 เปิดระบบบันทึกพิกัด (กล้อง)</button><span class="hint">${v.at ? 'สรุปล่าสุด ' + esc(new Date(v.at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })) : 'ยังไม่ได้เปิด — ยิงค่าในระบบนั้น แล้วผลสรุปจะกลับมาที่การ์ดนี้'}</span></div>` : ''}<div class="tres"></div></div>`);
       const ci = $('.tcode', card);
       ci.oninput = () => {
         const val = ci.value.trim();
@@ -98,6 +98,8 @@ export function buildTestPanel(box, ctx) {
       ci.onblur = () => { if ($('.tcode-err', card).textContent) { ci.value = st.codes[id] || ''; $('.tcode-err', card).textContent = ''; ci.classList.remove('bad'); } };
       const fbox = $('.tfields', card);
       for (const f of t.fields) fbox.appendChild(fieldInput(f, v, () => { save(); refreshResults(); }, t));
+      if (t.tscm) $('[data-ts]', card).onclick = () => import('./tscm.js').then(m => m.openTS({ project, station: st, typeId: id, kind: t.tscm, editable,
+        onSave: async (s) => { await ctx.onSave(s); }, onPhotos: () => { ctx.onPhotos && ctx.onPhotos(); drawCards(); } }));
       $('[data-rm]', card).onclick = async () => {
         const has = Object.values(v).some(x => x !== '' && x != null && !(Array.isArray(x) && !x.filter(y => y !== '').length));
         if (has && !(await confirmBox(`ลบการทดสอบ ${t.short} และค่าที่บันทึกไว้ออกจากจุดนี้?`, { ok: 'ลบ', danger: true }))) return;

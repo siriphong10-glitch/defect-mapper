@@ -363,7 +363,7 @@ export const BUILTIN = {
       { key: 'd1', label: 'วันที่วัดครั้งล่าสุด', kind: 'date' },
       { key: 'gauge', label: 'อุปกรณ์ (Tell-tale / Crack gauge)', kind: 'text' },
     ],
-    criteriaNote: 'แสดงการเปลี่ยนแปลงของความกว้างรอยร้าว (การวัดพิกัดด้วยกล้องใช้ระบบบันทึกพิกัดรอยร้าว)',
+    criteriaNote: 'แสดงการเปลี่ยนแปลงของความกว้างรอยร้าวจาก Tell-tale / Crack gauge (ถ้าวัดแนวรอยร้าวด้วยกล้อง ใช้ชนิด “พิกัดรอยร้าวด้วยกล้อง Total Station”)',
     calc(v) {
       const a = num(v.w0), b = num(v.w1);
       if (a == null && b == null) return { out: [], level: null };
@@ -390,7 +390,41 @@ export const BUILTIN = {
     },
   },
 };
-export const BUILTIN_ORDER = ['ferro', 'upv', 'rebound', 'core', 'halfcell', 'carbonation', 'chloride', 'hardness', 'level', 'deflection', 'plumb', 'crack', 'loadtest'];
+// ------------------------------------------------------------------ Total Station (ระบบบันทึกพิกัดแยก เปิดจากปุ่มในการ์ด — ค่าในการ์ดเป็นสรุปที่ระบบนั้นส่งกลับมา)
+BUILTIN.tsCrack = {
+  label: 'พิกัดรอยร้าวด้วยกล้อง Total Station', short: 'รอยร้าว TS', prefix: 'TS', cat: 'ง. รอยร้าว', locationFirst: true, tscm: 'crack',
+  fields: [],
+  criteriaNote: 'ยิงจุดอ้างอิงและแนวรอยร้าวด้วยกล้อง (ไม่ใช้ปริซึม หรือไม้ปริซึมสำหรับพื้น/ท้องพื้น) ในระบบบันทึกพิกัด ได้แบบรูปรอยร้าวตามมาตราส่วนจริง ความยาว ความกว้างสูงสุด และการเปลี่ยนแปลงเทียบรอบแรก',
+  calc(v) {
+    const s = v.sum;
+    if (!s) return { out: [], level: null };
+    const out = [{ key: 'surf', label: 'พื้นผิว', value: s.surf || '' }];
+    if (s.round) out.push({ key: 'round', label: 'รอบล่าสุด', value: s.round + (s.rounds > 1 ? ` (วัด ${s.rounds} รอบ)` : '') });
+    if (s.n != null) out.push({ key: 'n', label: 'จำนวนรอยร้าว', value: s.n, unit: 'เส้น' }, { key: 'len', label: 'ความยาวรวม', value: s.len, unit: 'ม.' });
+    if (s.maxW != null) out.push({ key: 'maxW', label: 'ความกว้างสูงสุด', value: s.maxW, unit: 'มม.' });
+    if (s.dW != null) out.push({ key: 'dW', label: 'ความกว้างสูงสุดเปลี่ยนจากรอบแรก', value: (s.dW > 0 ? '+' : '') + s.dW, unit: 'มม.' });
+    if (s.dLen != null) out.push({ key: 'dLen', label: 'ความยาวรวมเปลี่ยนจากรอบแรก', value: (s.dLen > 0 ? '+' : '') + s.dLen, unit: 'ม.' });
+    if (!s.n) return { out, level: 'info', grade: s.ready ? 'ยังไม่มีแนวรอยร้าว' : 'ยังไม่มีระบบพิกัด' };
+    return { out, level: 'info', grade: `${s.n} เส้น · ยาวรวม ${s.len} ม.` + (s.maxW != null ? ` · กว้างสุด ${s.maxW} มม.` : ''), value: s.maxW ?? s.len };
+  },
+};
+BUILTIN.tsBeam = {
+  label: 'การแอ่นตัวคานด้วยกล้อง Total Station', short: 'แอ่นตัว TS', prefix: 'TB', cat: 'ค. รูปทรงและการเสียรูป', locationFirst: true, tscm: 'beam',
+  fields: [],
+  criteriaNote: 'ยิง 3 จุดต่อคาน (ปลาย–กลาง–ปลาย) ในระบบบันทึกพิกัด คำนวณ δ เทียบเส้นอ้างอิงระหว่างปลายคาน ตรวจคุณภาพข้อมูลทันที และประเมินเทียบเกณฑ์ L/… ที่ตั้งในระบบนั้น (ค่าเริ่มต้นของงานจากแอปนี้ L/360)',
+  calc(v) {
+    const s = v.sum;
+    if (!s) return { out: [], level: null };
+    const out = [{ key: 'nb', label: 'จำนวนคาน', value: s.n + (s.nAll > s.n ? ` (ค่าไม่ครบ ${s.nAll - s.n})` : ''), unit: 'ตัว' }];
+    if (!s.n) return { out, level: 'info', grade: 'ยังไม่มีคานที่คำนวณได้' };
+    out.push({ key: 'worst', label: 'แอ่นมากที่สุด', value: `คาน ${s.worst} · ${s.d}`, unit: 'มม.' }, { key: 'ratio', label: 'L/δ ต่ำสุด', value: s.ratio ? `L/${s.ratio}` : '-' },
+      { key: 'fail', label: `ไม่ผ่าน L/${s.limit}`, value: s.fail, unit: 'คาน' }, { key: 'retake', label: 'ข้อมูลควรยิงซ้ำ', value: s.retake, unit: 'คาน' });
+    const level = s.fail ? 'bad' : s.warn ? 'warn' : 'ok';
+    return { out, level, grade: s.fail ? `ไม่ผ่าน ${s.fail} คาน` : `ผ่าน L/${s.limit}`, value: Math.abs(s.d) };
+  },
+};
+
+export const BUILTIN_ORDER = ['ferro', 'upv', 'rebound', 'core', 'halfcell', 'carbonation', 'chloride', 'hardness', 'level', 'deflection', 'tsBeam', 'plumb', 'crack', 'tsCrack', 'loadtest'];
 export const PRESETS = [
   { label: 'สถานีทดสอบ: Ferro Scan + UPV + Rebound', ids: ['ferro', 'upv', 'rebound'] },
 ];

@@ -1598,6 +1598,7 @@ function renderRight(keepScroll = false) {
       onDelete: (st) => deleteDefect(st),
       onClose: () => select(null),
       onCodeChange: () => { renderList(); renderPins(); updateHint(); },
+      onPhotos: () => { renderPhotos(d); renderList(); renderPins(); },
     });
     mountPosSeg(box, d, $('#roleSeg', box)?.closest('.fld'));
     const delBtn = $('#rDel', box);
