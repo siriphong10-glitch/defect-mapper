@@ -11,6 +11,8 @@ import { canOverhead, isOverhead, upperFloor, similarity, overheadView, joinName
 import { renderDashboard, exportDashboardPng } from './dashboard.js';
 import { refsOf, refsReady, floorPinned, checklist } from './building.js';
 import { openBuilding3d } from './building3d.js';
+import { contourOf, contourReady, contourOpacity, fillUrl, labelSpots, levelAt, showOnPlan, setShowOnPlan, CT_COLOR } from './contour.js';
+import { computeSurvey, fixData, fitPlan, sgn } from './topo.js';
 import './keypad.js';
 
 const ICON = {
@@ -24,6 +26,7 @@ const ICON = {
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5" opacity=".6"/></svg>',
   flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5.5 9.5A1.6 1.6 0 0 0 5.9 21h12.2a1.6 1.6 0 0 0 1.4-2.5L14 9V3"/><path d="M7.5 15h9"/></svg>',
   label: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M10 9h3v7"/></svg>',
+  contour: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 17c3-3 6 1 9-2s5-6 9-4"/><path d="M3 11c3-2 5 1 8-1s5-4 10-3" opacity=".75"/><path d="M5 5.5c2-1 4 .5 6-.5s4-2 7-1" opacity=".5"/></svg>',
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18" stroke-dasharray="3 2.4"/><path d="M12 20V9M7.5 13.5 12 9l4.5 4.5"/></svg>',
 };
 const TOOL_HINT = {
@@ -303,6 +306,8 @@ function renderTabs() {
     { label: '⧉ ทำสำเนาชั้น (ใช้แปลนเดียวกัน เช่น ชั้นทั่วไป)', fn: () => duplicateFloor(f) },
     { label: '⬆ ชั้นด้านบน / จัดตำแหน่งแปลนให้ตรงกัน', fn: () => alignDialog(f) },
     { label: '⌖ จุดอ้างอิงร่วม (ภาพอาคาร 3 มิติ)', fn: () => refsDialog(f.id) },
+    { label: '〰 ระดับพื้น (Contour) — ข้อมูลสำรวจระดับ', fn: () => openContour(f) },
+    { label: '📍 จุดอ้างอิง Contour บนแปลน', fn: () => contourRefsDialog(f) },
     ...(i > 0 ? [{ label: '↑ ย้ายลำดับขึ้น', fn: () => moveFloor(f, -1) }] : []),
     ...(i < S.floors.length - 1 ? [{ label: '↓ ย้ายลำดับลง', fn: () => moveFloor(f, 1) }] : []),
     '-',
@@ -434,6 +439,7 @@ function miniPlan(host, url, floor, onPick) {
   const draw = () => {
     const k = 1 / v.s;
     svg.innerHTML = marks.map(m => { const [x, y] = m.pt, r = 11 * k;
+      if (m.dot) return `<circle cx="${x}" cy="${y}" r="${3.4 * k}" fill="${m.color}" stroke="#fff" stroke-width="${1.2 * k}"><title>${esc(m.label || '')}</title></circle>`;
       return `<g><circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="#fff" stroke-width="${5 * k}"/><circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${m.color}" stroke-width="${2.5 * k}"/>
         <path d="M${x - 18 * k} ${y}H${x - 4 * k}M${x + 4 * k} ${y}H${x + 18 * k}M${x} ${y - 18 * k}V${y - 4 * k}M${x} ${y + 4 * k}V${y + 18 * k}" stroke="${m.color}" stroke-width="${2 * k}"/>
         <text x="${x + 14 * k}" y="${y - 14 * k}" font-size="${14 * k}" font-weight="700" fill="${m.color}" stroke="#fff" stroke-width="${3 * k}" paint-order="stroke" font-family="Sarabun, sans-serif">${esc(m.label)}</text></g>`; }).join('');
@@ -677,6 +683,208 @@ async function refsDialog(focusId = null) {
   return m;
 }
 
+// ---------------------------------------------------------------- ระดับพื้น (Contour) on the plan
+// floor.contour = { data (survey), refs [{id, pt}], fit 'sim'|'aff', opacity } — see topo.js
+function contourTool() {
+  const f = curFloor();
+  if (!f || (!canEdit() && !f.contour?.data)) return '';
+  const ready = contourReady(f);
+  return `<span class="ct-split"><button class="tool ${showOnPlan() && ready ? 'on' : ''}" id="tCt" title="แสดง/ซ่อนเส้นชั้นความสูง (Contour) บนแปลน${ready ? '' : ' — ยังไม่พร้อม'}">${ICON.contour}<span>Contour${ready ? '' : ' ○'}</span><kbd>G</kbd></button><button class="tool ct-more" id="tCtMenu" title="ตัวเลือก Contour">▾</button></span>`;
+}
+function bindContourTool(bar) {
+  const t = $('#tCt', bar); if (!t) return;
+  t.onclick = toggleContour;
+  $('#tCtMenu', bar).onclick = (e) => {
+    const f = curFloor(); if (!f) return;
+    const op = contourOpacity(f), ed = canEdit();
+    dropdown(e.currentTarget, [
+      { label: ed ? '〰 กรอก / แก้ข้อมูลสำรวจระดับ' : '〰 ดูข้อมูลสำรวจระดับ', fn: () => openContour(f) },
+      ...(ed ? [{ label: '📍 จุดอ้างอิง Contour บนแปลน', fn: () => contourRefsDialog(f) }] : []),
+      ...(ed && f.contour?.data ? ['-', ...[[0, 'ไม่ระบายสี'], [0.3, 'ระบายสีอ่อน (30%)'], [0.45, 'ระบายสีปานกลาง (45%)'], [0.65, 'ระบายสีเข้ม (65%)']].map(([v, l]) => ({
+        label: `${Math.abs(op - v) < 0.01 ? '● ' : '○ '}${l}`, fn: async () => { const cur = S.floors.find(x => x.id === f.id) || f; cur.contour = { ...(cur.contour || {}), opacity: v }; await db.put('floors', cur); await touch(P()); renderContour(); } }))] : []),
+    ]);
+  };
+}
+function contourProblem(f) {
+  const c = f?.contour;
+  if (!c?.data) return 'ชั้นนี้ยังไม่มีข้อมูลสำรวจระดับ — เปิดเมนู ▾ ข้าง Contour เพื่อกรอกข้อมูล';
+  const m = contourOf(f);
+  if (!m.S.T.length) return 'ข้อมูลสำรวจยังสร้างพื้นผิวไม่ได้ (ต้องมีจุดที่มีพิกัดและค่าอ่านไม้อย่างน้อย 3 จุด)';
+  if (!m.F) return 'ยังไม่ได้ปักจุดอ้างอิง Contour บนแปลน (อย่างน้อย 2 จุด แนะนำ 3 จุด)';
+  if (!m.S.levels.length) return 'ไม่มีเส้นชั้นความสูงในช่วงที่ตั้งไว้ — ลองลดช่วงความสูงเส้นชั้น';
+  return '';
+}
+function toggleContour() {
+  const f = curFloor();
+  const on = !showOnPlan();
+  setShowOnPlan(on); renderTools(); renderContour(); renderPins();
+  if (on && f && !contourReady(f)) toast(contourProblem(f), 'error', 4500);
+  else toast(on ? 'แสดงเส้นชั้นความสูงบนแปลน' : 'ซ่อนเส้นชั้นความสูง');
+}
+function renderContour() {
+  const g = $('#ctLines'), img = $('#ctFill');
+  if (!g) return;
+  g.innerHTML = ''; img.style.display = 'none';
+  const f = curFloor();
+  if (!f || !showOnPlan()) return;
+  const m = contourOf(f);
+  if (!m?.ready) return;
+  for (const lv of m.lines) {
+    const d = lv.lines.map(ln => 'M' + ln.pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + (ln.closed ? 'Z' : '')).join('');
+    svgEl('path', { d, fill: 'none', stroke: lv.major ? CT_COLOR.major : CT_COLOR.minor, 'stroke-width': lv.major && m.S.major > 1 ? 2 : 1, 'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round' }, g);
+  }
+  const op = contourOpacity(f);
+  if (op > 0) {
+    const tok = S.ctTok = {};
+    fillUrl(m).then(u => {
+      if (S.ctTok !== tok || !u || !m.fill) return;
+      img.setAttribute('href', u); img.setAttribute('x', m.fill.x); img.setAttribute('y', m.fill.y);
+      img.setAttribute('width', m.fill.w); img.setAttribute('height', m.fill.h);
+      img.style.opacity = op; img.style.imageRendering = 'pixelated'; img.style.display = '';
+    });
+  }
+}
+function renderContourTop() {
+  const g = $('#ctTop');
+  if (!g) return;
+  g.innerHTML = '';
+  const f = curFloor();
+  if (!f || !showOnPlan() || !S.img) return;
+  const m = contourOf(f);
+  if (!m?.ready) return;
+  const k = 1 / S.view.s;
+  for (const l of labelSpots(m, S.view.s, 110, 420)) {
+    const t = svgEl('text', { transform: `translate(${l.x} ${l.y}) rotate(${(l.ang * 180 / Math.PI).toFixed(1)})`, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': 12 * k, 'font-weight': 700, fill: CT_COLOR.major, stroke: '#fff', 'stroke-width': 3.5 * k, 'paint-order': 'stroke', 'font-family': 'Sarabun, sans-serif' }, g);
+    t.textContent = l.text;
+  }
+  if (m.datumPt) {
+    const [x, y] = m.datumPt, r = 7 * k;
+    svgEl('path', { d: `M${x - 2 * r} ${y}H${x + 2 * r}M${x} ${y - 2 * r}V${y + 2 * r}`, stroke: CT_COLOR.datum, 'stroke-width': 2 * k }, g);
+    svgEl('circle', { cx: x, cy: y, r, fill: 'none', stroke: CT_COLOR.datum, 'stroke-width': 2.2 * k }, g);
+    const t = svgEl('text', { x: x + r * 1.5, y: y - r, 'font-size': 12 * k, 'font-weight': 700, fill: CT_COLOR.datum, stroke: '#fff', 'stroke-width': 3.5 * k, 'paint-order': 'stroke', 'font-family': 'Sarabun, sans-serif' }, g);
+    t.textContent = `±0.000 (${m.S.datum})`;
+  }
+}
+let ctRaf = 0;
+function contourHover(e) {
+  if (ctRaf) return;
+  const ev = { clientX: e.clientX, clientY: e.clientY };
+  ctRaf = requestAnimationFrame(() => {
+    ctRaf = 0;
+    const tag = $('#ctTag'), f = curFloor();
+    if (!tag) return;
+    if (!f || !showOnPlan() || !contourReady(f)) { tag.style.display = 'none'; return; }
+    const w = toWorld(ev), r = levelAt(f, w.x, w.y);
+    if (!r) { tag.style.display = 'none'; return; }
+    tag.textContent = `ระดับ ≈ ${sgn(r.z)} ม. · ความชัน ${r.slope.toFixed(1)}%`;
+    tag.style.display = '';
+  });
+}
+async function openContour(f0) {
+  const f = S.floors.find(x => x.id === f0.id) || f0;
+  const { openContourEditor } = await import('./contour-editor.js');
+  openContourEditor({
+    floor: f, projectName: P().name, editable: canEdit(),
+    onSave: async (data) => {
+      const cur = S.floors.find(x => x.id === f.id) || f;
+      cur.contour = { ...(cur.contour || {}), data };
+      await db.put('floors', cur); await touch(P());
+      renderContour(); renderPins(); renderTools();
+    },
+    onRefs: () => contourRefsDialog(f),
+  });
+}
+// pick 2–3 survey points on the plan → survey coordinates ↔ plan pixels (least squares, with residuals)
+async function contourRefsDialog(f0) {
+  const f = S.floors.find(x => x.id === f0.id) || f0;
+  const c = f.contour;
+  if (!c?.data) { toast('ชั้นนี้ยังไม่มีข้อมูลสำรวจระดับ — เปิด “ระดับพื้น (Contour)” เพื่อกรอกข้อมูลก่อน', 'error', 4500); return; }
+  const Sv = computeSurvey(fixData(JSON.parse(JSON.stringify(c.data))));
+  const ids = [...Sv.coords.keys()];
+  if (ids.length < 2) { toast('ต้องมีจุดสำรวจที่มีพิกัดอย่างน้อย 2 จุด', 'error'); return; }
+  const P0 = (id) => Sv.coords.get(id);
+  let refs = [0, 1, 2].map(i => ({ id: c.refs?.[i]?.id || '', pt: c.refs?.[i]?.pt ? [...c.refs[i].pt] : null }));
+  if (!refs.some(r => r.id)) { // suggest three well-spread points
+    const a = ids.reduce((b, id) => (P0(id).x + P0(id).y < P0(b).x + P0(b).y ? id : b), ids[0]);
+    const d2 = (u, v) => (P0(u).x - P0(v).x) ** 2 + (P0(u).y - P0(v).y) ** 2;
+    const b = ids.reduce((m, id) => (d2(a, id) > d2(a, m) ? id : m), ids[0]);
+    const ar = (id) => Math.abs((P0(b).x - P0(a).x) * (P0(id).y - P0(a).y) - (P0(b).y - P0(a).y) * (P0(id).x - P0(a).x));
+    const cc = ids.length > 2 ? ids.filter(id => id !== a && id !== b).reduce((m, id) => (ar(id) > ar(m) ? id : m)) : '';
+    refs = [a, b, cc].map(id => ({ id, pt: null }));
+  }
+  let mode = c.fit === 'aff' ? 'aff' : 'sim', active = Math.max(0, refs.findIndex(r => r.id && !r.pt)), showAll = true;
+  const editable = canEdit();
+  const COLORS = ['#e11d48', '#2563eb', '#0f766e'];
+  const opt = (sel) => `<option value="">— เลือกจุด —</option>${ids.map(id => `<option value="${esc(id)}" ${id === sel ? 'selected' : ''}>${esc(id)}  (E ${P0(id).x.toFixed(3)}, N ${P0(id).y.toFixed(3)})</option>`).join('')}`;
+  const body = h(`<div class="cr-dlg">
+    <p class="hint" style="margin:0 0 8px">เลือกจุดสำรวจที่ชี้ตำแหน่งบนแปลนได้ชัด (เช่น มุมเสา มุมผนัง) ให้อยู่ห่างกันและไม่อยู่ในแนวเส้นตรงเดียวกัน แล้วคลิกตำแหน่งของจุดนั้นบนแปลน
+      · ปักอย่างน้อย 2 จุด แนะนำ 3 จุด เพราะจุดที่ 3 ใช้ตรวจว่าปักถูก · ซูมเข้าก่อนคลิกเพื่อให้ปักได้แม่นขึ้น</p>
+    <div class="cr-slots">${refs.map((r, i) => `<div class="cr-slot" data-s="${i}"><b style="color:${COLORS[i]}">จุดที่ ${i + 1}</b>
+      <select class="inp" data-id="${i}" ${editable ? '' : 'disabled'}>${opt(r.id)}</select>
+      <button type="button" class="btn sm" data-pick="${i}" ${editable ? '' : 'disabled'}></button></div>`).join('')}</div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 4px">
+      <span class="seg" style="width:auto" id="crMode"><button type="button" data-m="sim">คงรูป: เลื่อน หมุน ย่อขยาย (แนะนำ)</button><button type="button" data-m="aff">Affine (แปลนสแกนที่สเกล X, Y ไม่เท่ากัน · ต้อง 3 จุด)</button></span>
+      <label class="ck" style="margin:0"><input type="checkbox" id="crAll" checked><span>แสดงจุดสำรวจทุกจุดบนแปลน (ใช้ตรวจตำแหน่ง)</span></label>
+      <button type="button" class="btn sm ghost" id="crClear" ${editable ? '' : 'disabled'}>ล้างตำแหน่งที่ปัก</button>
+    </div>
+    <p class="cr-msg" id="crMsg"></p>
+    <div id="crPlan"></div>
+  </div>`);
+  let mp = null, F = null;
+  const pairs = () => refs.filter(r => r.id && r.pt && Sv.coords.has(r.id)).map(r => ({ id: r.id, src: [P0(r.id).x, P0(r.id).y], pt: r.pt }));
+  const refresh = () => {
+    const pr = pairs();
+    F = pr.length >= 2 ? fitPlan(pr, mode === 'aff' && pr.length >= 3 ? 'aff' : 'sim') : null;
+    refs.forEach((r, i) => { const b = $(`[data-pick="${i}"]`, body); b.textContent = r.pt ? '✓ ปักแล้ว · ปักใหม่' : 'ปักบนแปลน'; b.classList.toggle('primary', i === active); $(`[data-s="${i}"]`, body).classList.toggle('on', i === active); });
+    $$('#crMode [data-m]', body).forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+    const marks = [];
+    if (F && showAll) for (const [id, p] of Sv.coords) { if (refs.some(r => r.id === id && r.pt)) continue; marks.push({ pt: F.f(p.x, p.y), color: '#e8590c', dot: true, label: id }); }
+    refs.forEach((r, i) => { if (r.pt) marks.push({ pt: r.pt, label: `${i + 1}: ${r.id}`, color: COLORS[i] }); });
+    mp?.setMarks(marks);
+    const msg = $('#crMsg', body);
+    if (!F) { msg.className = 'cr-msg'; msg.innerHTML = `เลือกจุด แล้วกด “ปักบนแปลน” และคลิกตำแหน่งบนแปลน · ตอนนี้กำลังปัก <b style="color:${COLORS[active]}">จุดที่ ${active + 1}${refs[active].id ? ' (' + esc(refs[active].id) + ')' : ''}</b>`; return; }
+    const bad = F.resid.some(r => r.d > 0.05);
+    const sc = f.scale ? Math.abs(F.pxPerM * f.scale - 1) * 100 : null;
+    msg.className = 'cr-msg' + (bad ? ' bad' : '');
+    msg.innerHTML = `มาตราส่วน ${F.pxPerM.toFixed(1)} พิกเซล/ม. · หมุน ${F.rot.toFixed(1)}°${mode === 'aff' && F.mode !== 'aff' ? ' · (Affine ต้องปักครบ 3 จุด ตอนนี้ใช้แบบคงรูป)' : ''}<br>` +
+      (F.check ? `ค่าคลาดเคลื่อน: ${F.resid.map(r => `${esc(r.id)} ${(r.d * 1000).toFixed(0)} มม.`).join(' · ')}${bad ? ' — <b>เกิน 50 มม. ตรวจว่าเลือกจุดหรือปักตำแหน่งถูกหรือไม่</b>' : ' — ใช้ได้'}`
+        : 'ยังไม่มีจุดตรวจสอบ — ปักจุดที่ 3 เพื่อให้ระบบตรวจว่าปักถูก') +
+      (sc != null ? `<br>เทียบสเกลแปลนที่ตั้งไว้: ต่างกัน ${sc.toFixed(1)}%${sc > 2 ? ' — ตรวจสเกลแปลนหรือจุดที่ปัก' : ''}` : '');
+  };
+  $$('[data-id]', body).forEach(s => s.onchange = () => { const i = +s.dataset.id; refs[i].id = s.value; refs[i].pt = null; active = i; refresh(); });
+  $$('[data-pick]', body).forEach(b => b.onclick = () => { active = +b.dataset.pick; refresh(); });
+  $$('#crMode [data-m]', body).forEach(b => b.onclick = () => { if (editable) { mode = b.dataset.m; refresh(); } });
+  $('#crAll', body).onchange = (e) => { showAll = e.target.checked; refresh(); };
+  $('#crClear', body).onclick = () => { refs.forEach(r => { r.pt = null; }); active = 0; refresh(); };
+  const m = modal({ title: `จุดอ้างอิง Contour บนแปลน · ${f.name}`, body, wide: true, actions: editable ? [
+    { label: 'ยกเลิก', value: null },
+    { label: 'บันทึก', kind: 'primary', onClick: async () => {
+      const pr = pairs();
+      if (pr.length === 1) { toast('ปักอย่างน้อย 2 จุด หรือกด “ล้างตำแหน่งที่ปัก”', 'error'); return false; }
+      if (pr.length >= 2 && !F) { toast('จุดที่ปักซ้อนกันหรืออยู่แนวเดียวกัน — เลือกจุดที่อยู่ห่างกัน', 'error'); return false; }
+      if (new Set(pr.map(p => p.id)).size !== pr.length) { toast('เลือกจุดสำรวจซ้ำกัน', 'error'); return false; }
+      const cur = S.floors.find(x => x.id === f.id) || f;
+      cur.contour = { ...(cur.contour || {}), refs: refs.filter(r => r.id && r.pt).map(r => ({ id: r.id, pt: r.pt.map(v => Math.round(v * 10) / 10) })), fit: mode };
+      await db.put('floors', cur); await touch(P());
+      if (pr.length >= 2) setShowOnPlan(true);
+      renderTools(); renderContour(); renderPins();
+      toast(pr.length >= 2 ? 'บันทึกจุดอ้างอิงแล้ว — แสดง Contour บนแปลน' : 'ล้างจุดอ้างอิงแล้ว', 'ok', 3500);
+      return true;
+    } },
+  ] : [{ label: 'ปิด', value: null }] });
+  $('.modal', m.el)?.classList.add('xwide');
+  mp = miniPlan($('#crPlan', body), await blobUrl(f.blobId), f, (pt) => {
+    if (!editable) return;
+    if (!refs[active].id) { toast(`เลือกจุดสำรวจของจุดที่ ${active + 1} ก่อน`, 'error'); return; }
+    refs[active].pt = pt;
+    const nx = refs.findIndex((r, i) => i !== active && r.id && !r.pt);
+    if (nx >= 0) active = nx;
+    refresh();
+  });
+  refresh();
+  return m;
+}
+
 async function fileToPlanImages(file, onProgress, onlyPage = null) {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   const base = file.name.replace(/\.[^.]+$/, '');
@@ -873,12 +1081,14 @@ function renderTools() {
   if (!canEdit()) {
     bar.innerHTML = `${tool('select', 'เลื่อน/ดู', 'V')}
       <button class="tool ${S.showLabels ? 'on' : ''}" id="tLabels" title="แสดง/ซ่อนเลขบนแปลน">${ICON.label}<span>แสดงเลข</span><kbd>L</kbd></button>
+      ${contourTool()}
       <span class="tsep"></span>
       <button class="icon-btn" id="zOut" title="ซูมออก (−)">－</button><span class="zoom-val" id="zVal">100%</span><button class="icon-btn" id="zIn" title="ซูมเข้า (+)">＋</button>
       <button class="btn sm ghost" id="zFit" title="พอดีหน้าจอ (F)">พอดีจอ</button>
       <span class="hint" style="margin-left:10px">โหมดดูอย่างเดียว — กด “🔒 เข้าโหมดแก้ไข” ด้านบนเพื่อแก้ไข</span>`;
     $('[data-tool]', bar).onclick = () => setTool('select');
     $('#tLabels').onclick = () => { S.showLabels = !S.showLabels; renderTools(); renderPins(); };
+    bindContourTool(bar);
     $('#zIn').onclick = () => zoomAt(1.25); $('#zOut').onclick = () => zoomAt(0.8); $('#zFit').onclick = fitView;
     updateZoomLabel();
     return;
@@ -886,7 +1096,8 @@ function renderTools() {
   const common = `
     <button class="tool ${S.overhead ? 'on' : ''}" id="tOver" title="เมื่อเปิด จุดใหม่จะเป็นตำแหน่งเหนือศีรษะ (ท้องพื้น/ท้องคานของชั้นถัดไป) — ใช้กับความเสียหายโครงสร้างและจุดทดสอบ">${ICON.up}<span>เหนือศีรษะ</span><kbd>U</kbd></button>
     <button class="tool ${S.confirm ? 'on' : ''}" id="tConfirm" title="ให้กดยืนยันก่อนปักทุกครั้ง (กันกดผิด)">${ICON.check}<span>ยืนยันก่อนปัก</span><kbd>K</kbd></button>
-    <button class="tool ${S.showOther ? 'on' : ''}" id="tOther" title="แสดงจุดของอีกชั้นข้อมูลแบบจาง ๆ">${ICON.layers}<span>${isTest() ? 'แสดงความเสียหาย' : 'แสดงจุดทดสอบ'}</span><kbd>O</kbd></button>`;
+    <button class="tool ${S.showOther ? 'on' : ''}" id="tOther" title="แสดงจุดของอีกชั้นข้อมูลแบบจาง ๆ">${ICON.layers}<span>${isTest() ? 'แสดงความเสียหาย' : 'แสดงจุดทดสอบ'}</span><kbd>O</kbd></button>
+    ${contourTool()}`;
   if (isTest()) {
     const set = (settingsOf(P()).lastSet || []).map(id => typeDef(P(), id)?.short).filter(Boolean);
     bar.innerHTML = `
@@ -922,6 +1133,7 @@ function renderTools() {
   $('#tConfirm').onclick = toggleConfirm;
   $('#tOver').onclick = toggleOverhead;
   $('#tOther').onclick = toggleOther;
+  bindContourTool(bar);
   $('#tLabels').onclick = () => { S.showLabels = !S.showLabels; renderTools(); renderPins(); };
   $('#zIn').onclick = () => zoomAt(1.25);
   $('#zOut').onclick = () => zoomAt(0.8);
@@ -977,8 +1189,8 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 function setupCanvas() {
   const c = $('#canvas');
   c.className = 'ws-canvas tool-' + S.tool;
-  c.innerHTML = `<svg id="svg"><g id="world"><image id="plan" preserveAspectRatio="none"></image><g id="pins"></g><g id="draft"></g></g></svg>
-    <div class="canvas-hint" id="cHint" style="display:none"></div><div class="scale-tag" id="scaleTag" style="display:none"></div>
+  c.innerHTML = `<svg id="svg"><g id="world"><image id="plan" preserveAspectRatio="none"></image><g id="ctl" style="pointer-events:none"><image id="ctFill" preserveAspectRatio="none"></image><g id="ctLines"></g><g id="ctTop"></g></g><g id="pins"></g><g id="draft"></g></g></svg>
+    <div class="canvas-hint" id="cHint" style="display:none"></div><div class="scale-tag" id="scaleTag" style="display:none"></div><div class="ct-tag" id="ctTag" style="display:none"></div>
     <div class="canvas-empty" id="cEmpty" style="display:none"><div class="box"><h3>เริ่มจากนำเข้าแปลนพื้น</h3>
       <p class="muted">รองรับไฟล์รูป (JPG, PNG) และ PDF หลายหน้า — แต่ละหน้า/ไฟล์จะกลายเป็น 1 ชั้น</p>
       <button class="btn primary" id="emptyImport">＋ นำเข้าแปลนชั้น</button></div></div>`;
@@ -990,6 +1202,8 @@ function setupCanvas() {
   svg.addEventListener('pointercancel', onUp);
   svg.addEventListener('dblclick', onDbl);
   svg.addEventListener('wheel', onWheel, { passive: false });
+  svg.addEventListener('pointermove', contourHover);
+  svg.addEventListener('pointerleave', () => { const t = $('#ctTag'); if (t) t.style.display = 'none'; });
   svg.addEventListener('contextmenu', (e) => e.preventDefault());
   let last = null;
   new ResizeObserver(() => {
@@ -1012,6 +1226,8 @@ function renderCanvasBase() {
   const tag = $('#scaleTag');
   if (f && f.scale) { tag.style.display = ''; tag.textContent = `สเกล: 1 ม. ≈ ${(1 / f.scale).toFixed(1)} px`; }
   else tag.style.display = 'none';
+  renderTools();
+  renderContour();
   renderPins();
   updateHint();
 }
@@ -1086,6 +1302,7 @@ function renderPins() {
   if (S.needFit && $('#canvas')?.clientWidth > 48) { S.needFit = false; fitView(); return; }
   layer.innerHTML = '';
   $('#draft').innerHTML = '';
+  renderContourTop();
   if (!S.img) return;
   const k = 1 / S.view.s;
   if (S.showOther) {
@@ -1341,7 +1558,7 @@ function onWheel(e) {
 let spaceDown = false;
 function onKey(e) {
   if (!S || !document.body.contains($('#canvas'))) { document.removeEventListener('keydown', onKey); return; }
-  if (document.querySelector('.modal-back, .report-view')) return;
+  if (document.querySelector('.modal-back, .report-view, .ct-ed')) return;
   if (S.mode === 'overview') return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
   if (S.pending && !typing) {
@@ -1356,7 +1573,7 @@ function onKey(e) {
     select(null); return;
   }
   if (typing) return;
-  if (!canEdit() && !['f', 'l', '+', '=', '-', ' ', '[', 'pageup', 'pagedown'].includes(e.key.toLowerCase())) return;
+  if (!canEdit() && !['f', 'l', 'g', '+', '=', '-', ' ', '[', 'pageup', 'pagedown'].includes(e.key.toLowerCase())) return;
   if (e.key === ' ') { spaceDown = true; e.preventDefault(); window.addEventListener('keyup', (ev) => { if (ev.key === ' ') spaceDown = false; }, { once: true }); return; }
   if (S.draft?.kind === 'area') {
     if (e.key === 'Enter') { finishArea(); return; }
@@ -1375,6 +1592,7 @@ function onKey(e) {
   else if (k === 's') setTool('scale');
   else if (k === 'c' && !isTest()) { S.copyPrev = !S.copyPrev; renderTools(); }
   else if (k === 'l') { S.showLabels = !S.showLabels; renderTools(); renderPins(); }
+  else if (k === 'g') toggleContour();
   else if (k === '[') toggleLeft();
   else if (e.key === 'PageUp') { e.preventDefault(); stepFloor(-1); }
   else if (e.key === 'PageDown') { e.preventDefault(); stepFloor(1); }

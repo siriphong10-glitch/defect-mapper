@@ -6,6 +6,7 @@ import { thaiDocx } from './docx-thai.js';
 import { buildTestModel, testWordSections, testPdfBlocks, addTestSheets } from './test-export.js';
 import { allTypes } from './tests.js';
 import { checklist } from './building.js';
+import { drawContour, contourReady } from './contour.js';
 import { parseQty, repairQty, REPAIR_RULE } from './templates.js';
 import { TYPE_LABELS, fieldByRole, severityInfo, NO_SEVERITY_COLOR, textOn, fieldText, defectTitle, groupKey } from './templates.js';
 
@@ -263,8 +264,14 @@ function drawMarks(ctx, items, ox, oy, sc, pxPerMm, markerScale) {
   for (const it of items.filter(i => i.d.shape === 'point')) { const [x, y] = P(it.d.pts[0]); if (it.over) overRing(x, y, it.no, false); badgeAt(x, y, it.no, it.color, false); }
 }
 
+// Contour (floor level survey) on exported plans — set from the export dialogs ("แสดง Contour บนแปลน")
+let CONTOUR_ON = true;
+export const setExportContour = (on) => { CONTOUR_ON = !!on; };
+export const contourFloors = (floors) => floors.filter(f => contourReady(f)).length;
+const ctNote = (floor, contour) => contour && contourReady(floor);
+
 // Plan only (no page). opts: { boxMm:[w,h], dpi } for print, or { maxDim } in pixels.
-export async function planCanvas(floor, items, { maxDim = 3000, boxMm = null, dpi = 300, markerScale = 1, header = null } = {}) {
+export async function planCanvas(floor, items, { maxDim = 3000, boxMm = null, dpi = 300, markerScale = 1, header = null, contour = CONTOUR_ON } = {}) {
   await ensureFonts();
   let W, H, pxPerMm;
   if (boxMm) {
@@ -285,6 +292,7 @@ export async function planCanvas(floor, items, { maxDim = 3000, boxMm = null, dp
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
   await drawSource(ctx, floor, 0, hh, W, H);
+  if (ctNote(floor, contour)) drawContour(ctx, floor, 0, hh, W / floor.w, pxPerMm);
   drawMarks(ctx, items, 0, hh, W / floor.w, pxPerMm, markerScale);
   if (header) drawHeaderBand(ctx, 0, 0, W, hh, header);
   return c;
@@ -311,7 +319,7 @@ function drawHeaderBand(ctx, x0, y0, W, hh, header) {
 }
 
 // A whole printable page (A3/A4) with title, plan and legend, at the given dpi.
-export async function planPage(floor, items, { paper = 'A3', dpi = 300, markerScale = 1, title = '', subtitle = '', legend = [], foot = '' } = {}) {
+export async function planPage(floor, items, { paper = 'A3', dpi = 300, markerScale = 1, title = '', subtitle = '', legend = [], foot = '', contour = CONTOUR_ON } = {}) {
   await ensureFonts();
   const [lw, sw] = PAPER[paper];
   const land = floor.w >= floor.h;
@@ -338,6 +346,7 @@ export async function planPage(floor, items, { paper = 'A3', dpi = 300, markerSc
   const PW = Math.round(mm(wMm)), PH = Math.round(mm(hMm));
   await drawSource(ctx, floor, ox, oy, PW, PH);
   ctx.strokeStyle = '#999'; ctx.lineWidth = Math.max(1, mm(0.2)); ctx.strokeRect(ox, oy, PW, PH);
+  if (ctNote(floor, contour)) drawContour(ctx, floor, ox, oy, PW / floor.w, pxPerMm);
   drawMarks(ctx, items, ox, oy, PW / floor.w, pxPerMm, markerScale);
   // legend
   if (legend.length) {
@@ -444,6 +453,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
       ${ckb('xlsCoords', 'เพิ่มคอลัมน์พิกัดตำแหน่งบนแปลน (X, Y เป็น % ของแปลน)', pref('xlsCoords', false))}
     </div>
     <div class="exp-opts" data-for="word pdf image pack">
+      ${(() => { const n = contourFloors(floors); return `<label class="ck"><input type="checkbox" name="ctOn" ${n && pref('contour', true) ? 'checked' : ''} ${n ? '' : 'disabled'}><span>แสดงเส้นชั้นความสูง (Contour) บนแปลน<br><span class="hint">${n ? `มีข้อมูลระดับพื้นพร้อมใช้ ${n} ชั้น — ชั้นอื่นแสดงแปลนตามปกติ` : 'ยังไม่มีชั้นที่มีข้อมูลระดับพื้นและจุดอ้างอิงครบ (เมนู “⋮ จัดการชั้น” → ระดับพื้น (Contour))'}</span></span></label>`; })()}
       <label class="ck"><input type="checkbox" name="b3img" ${b3ok && pref('b3img', false) ? 'checked' : ''} ${b3ok ? '' : 'disabled'}><span>แนบภาพอาคาร 3 มิติ (มุมมองและตัวกรองที่ตั้งไว้ล่าสุด)<br><span class="hint">${b3ok ? 'Word/PDF: เพิ่มหน้าภาพอาคาร 3 มิติท้ายเล่ม • รูปแปลน/แพ็กข้อมูล: เพิ่มไฟล์ PNG' : 'ใช้ได้เมื่อตั้งจุดอ้างอิงร่วมครบ (เมนู “⋮ จัดการชั้น” → จุดอ้างอิงร่วม)'}</span></span></label>
     </div>
     <div class="exp-opts" data-for="pack">
@@ -536,7 +546,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
           showUnchecked: ck('showUnchecked'), groupPhotos: ck('groupPhotosAll') ? Infinity : Math.max(0, Math.min(maxGroupPhotos, Math.round(+val('groupPhotos') || 0))), pointPhotos: Math.min(2, +val('pointPhotos')),
           org: val('org').trim(), marker: +val('marker'), imgHeader: ck('imgHeader'), imgType: val('imgType'), imgPaper: val('imgPaper'), planPaper: val('planPaper') || 'A3', planDpi: +val('planDpi'),
           xlsSummary: ck('xlsSummary'), xlsCoords: ck('xlsCoords'),
-          packAnnotated: ck('packAnnotated'), packPhotos: ck('packPhotos'), packOriginal: ck('packOriginal'), b3: b3ok && ck('b3img'),
+          packAnnotated: ck('packAnnotated'), packPhotos: ck('packPhotos'), packOriginal: ck('packOriginal'), b3: b3ok && ck('b3img'), contour: ck('ctOn'),
           sort: val('sort'), floorIds: c.floorIds,
           filter: { cats: c.cats, sevs: c.sevs.length === sevs.size + 1 ? [] : c.sevs, sort: val('sort') },
           testOpts: { plans: ck('tPlans'), criteria: ck('tCriteria'), includeEmpty: ck('tEmpty') },
@@ -552,6 +562,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
         await db.setMeta('exportPrefs', { ...saved, ...keep, [fmt === 'pdf' ? 'coverPdf' : 'coverWord']: opts.cover, lastFormat: fmt,
           cats: c.cats, testsOn: c.testsOn, splitMode: c.mode, testMerge: c.testMerge, tPlans: testOpts.plans, tCriteria: testOpts.criteria, tEmpty: testOpts.includeEmpty });
         await db.setMeta('orgName', opts.org);
+        setExportContour(opts.contour);
         $('#expProg', b).style.display = '';
         $$('.modal-foot button', b.parentElement).forEach(x => x.disabled = true);
         const prog = (msg, frac) => { $('#expMsg', b).textContent = msg; if (frac != null) $('#expBar', b).style.width = Math.round(frac * 100) + '%'; };

@@ -59,7 +59,7 @@ export const PASS = {
   none: { color: '#94a3b8', label: 'ไม่มีเกณฑ์ / ยังไม่บันทึกค่า' },
 };
 
-export const DEFAULT_VIEW = { show: { defect: true, test: true }, cats: null, sevs: null, pass: null, lvMin: null, lvMax: null, stacks: true, cam: null, vScale: null };
+export const DEFAULT_VIEW = { show: { defect: true, test: true }, cats: null, sevs: null, pass: null, lvMin: null, lvMax: null, stacks: true, cam: null, vScale: null, contour: true };
 export function viewOf(project) {
   const v = { ...DEFAULT_VIEW, ...(project?.view3d || {}) };
   v.show = { ...DEFAULT_VIEW.show, ...(v.show || {}) };
