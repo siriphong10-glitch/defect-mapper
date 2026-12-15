@@ -229,13 +229,9 @@ export async function prepare(project, { quiet = false } = {}) {
   const pid = 'ir_' + safeId(project.id);
   const roots = [`projects/${pid}`, `bprojects/${pid}`];
   const c0 = await pageGet();
-  if (!c0) await pageFetch(); else pageRefresh(c0.ver);
-  let n = 0;
-  for (const r of roots) {
-    const c = cacheGet(r);
-    const res = await api('listDocs', [c.now ? c.now - 3000 : 0], [r]);
-    n += Object.keys(cacheMerge(r, res).docs).length;
-  }
+  const jobs = roots.map(r => { const c = cacheGet(r); return api('listDocs', [c.now ? c.now - 3000 : 0], [r]).then(res => Object.keys(cacheMerge(r, res).docs).length); });
+  if (!c0) jobs.push(pageFetch().then(() => 0)); else pageRefresh(c0.ver);
+  const n = (await Promise.all(jobs)).reduce((s, x) => s + x, 0);
   if (outbox().length) kick(0);
   if (!quiet) toast(`พร้อมใช้หน้างานแล้ว — เก็บโปรแกรมและข้อมูลกล้อง ${n} รายการไว้ในเครื่อง เปิดหมุดได้แม้ไม่มีสัญญาณ (อย่ารีเฟรชหน้า Inspect Recorder ตอนไม่มีสัญญาณ)`, 'ok', 6000);
   return n;
