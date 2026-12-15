@@ -119,6 +119,7 @@ export async function exportTestsDialog(projectId) {
       <label class="ck" data-w><input type="checkbox" name="criteria" ${prefs.criteria !== false ? 'checked' : ''}><span>ตารางเกณฑ์ประเมินที่ใช้ และสรุปจำนวนตามผลประเมิน</span></label>
       <label class="fld" data-w style="margin-top:6px;max-width:300px"><span>ความละเอียดแปลน</span><select name="planDpi" class="inp"><option value="200" ${prefs.planDpi == 200 ? 'selected' : ''}>200 dpi (ไฟล์เล็กกว่า)</option><option value="300" ${prefs.planDpi != 200 ? 'selected' : ''}>300 dpi (คมที่สุด)</option></select></label>
       <label class="fld" data-w style="margin-top:6px;max-width:300px"><span>ขนาดหน้าแปลน</span><select name="planPaper" class="inp"><option value="A3" ${prefs.planPaper !== 'A4' ? 'selected' : ''}>A3 (แปลนใหญ่ อ่านง่าย)</option><option value="A4" ${prefs.planPaper === 'A4' ? 'selected' : ''}>A4 (ทั้งเล่มขนาดเดียวกัน)</option></select></label>
+      ${await (async () => { const { contourFloors } = await import('./export.js'); const n = contourFloors(floors); return `<label class="ck" data-w><input type="checkbox" name="ctOn" ${n && prefs.contour !== false ? 'checked' : ''} ${n ? '' : 'disabled'}><span>แสดงเส้นชั้นความสูง (Contour) บนแปลน<br><span class="hint">${n ? `มีข้อมูลระดับพื้นพร้อมใช้ ${n} ชั้น` : 'ยังไม่มีชั้นที่มีข้อมูลระดับพื้นและจุดอ้างอิงครบ'}</span></span></label>`; })()}
       <label class="ck" data-b3><input type="checkbox" name="b3img" ${b3ok && prefs.b3img ? 'checked' : ''} ${b3ok ? '' : 'disabled'}><span>แนบภาพอาคาร 3 มิติ (มุมมองและตัวกรองที่ตั้งไว้ล่าสุด)<br><span class="hint">${b3ok ? 'Word: เพิ่มหน้าท้ายเล่ม • CSV: เพิ่มไฟล์ PNG ในไฟล์ .zip' : 'ใช้ได้เมื่อตั้งจุดอ้างอิงร่วมครบ (เมนู “⋮ จัดการชั้น” → จุดอ้างอิงร่วม)'}</span></span></label>
       <label class="fld" data-w style="margin-top:6px"><span>ชื่อหน่วยงานผู้จัดทำ (หัวกระดาษ)</span><input type="text" name="org" value="${esc(org)}"></label>
     </div>
@@ -137,8 +138,9 @@ export async function exportTestsDialog(projectId) {
         floorIds: $$('[name=tfloor]:checked', b).map(x => x.value),
         includeEmpty: $('[name=includeEmpty]', b).checked, plans: $('[name=plans]', b).checked, criteria: $('[name=criteria]', b).checked,
         org: $('[name=org]', b).value.trim(), planDpi: +$('[name=planDpi]', b).value, planPaper: $('[name=planPaper]', b).value,
-        b3img: b3ok && $('[name=b3img]', b).checked, projectId,
+        b3img: b3ok && $('[name=b3img]', b).checked, contour: !!$('[name=ctOn]', b)?.checked, projectId,
       };
+      (await import('./export.js')).setExportContour(opts.contour);
       if (!opts.types.length || !opts.floorIds.length) { toast('เลือกการทดสอบและชั้นอย่างน้อยอย่างละ 1', 'error'); return false; }
       { const { projectId: _pid, ...keep } = opts; await db.setMeta('testExportPrefs', keep); } await db.setMeta('orgName', opts.org);
       $('#expProg', b).style.display = '';

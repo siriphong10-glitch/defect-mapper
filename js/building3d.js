@@ -4,6 +4,7 @@ import { blobUrl } from './db.js';
 import { buildingModel, viewOf, checklist, levelsOf, planFloors, refsOf, PASS, floorPinned } from './building.js';
 import { CATS } from './export.js';
 import { fieldByRole } from './templates.js';
+import { drawContour, contourReady } from './contour.js';
 
 let THREE_P = null;
 async function three() {
@@ -15,8 +16,9 @@ const smallScreen = () => matchMedia('(max-width: 700px)').matches || (navigator
 
 // plan image → texture canvas (downsized: 1024 px on phones, 2048 px otherwise)
 const texCache = new Map();
-async function planTexture(T, f, maxTex) {
-  const key = `${f.blobId}|${maxTex}`;
+async function planTexture(T, f, maxTex, contour = false) {
+  const ct = contour && contourReady(f);
+  const key = `${f.blobId}|${maxTex}` + (ct ? '|' + f.id + JSON.stringify(f.contour) : '');
   if (texCache.has(key)) return texCache.get(key);
   const p = (async () => {
     const url = await blobUrl(f.blobId);
@@ -26,6 +28,7 @@ async function planTexture(T, f, maxTex) {
     const c = document.createElement('canvas');
     c.width = Math.max(2, Math.round(img.naturalWidth * k)); c.height = Math.max(2, Math.round(img.naturalHeight * k));
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    if (ct) drawContour(c.getContext('2d'), f, 0, 0, c.width / f.w, Math.max(c.width, c.height) / 400, { note: false });
     return c;
   })().catch(() => null);
   texCache.set(key, p);
@@ -69,7 +72,7 @@ async function buildScene(lib, bundle, view, { maxTex = 2048, aspect = 1.5 } = {
   for (const s of slabs) {
     if (!inRange(s.level)) continue;
     if (s.corners) {
-      const cv = await planTexture(T, s.floor, maxTex);
+      const cv = await planTexture(T, s.floor, maxTex, view.contour !== false);
       const g = new T.BufferGeometry();
       const pos = s.corners.flatMap(([x, z]) => [x, s.y, z]);
       g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
@@ -257,7 +260,8 @@ export async function openBuilding3d(ctx) {
       <div class="b3-row"><b>แสดง</b>
         <label class="chip ${view.show.defect ? 'on' : ''}"><input type="checkbox" name="b3show" value="defect" ${view.show.defect ? 'checked' : ''}>● ความเสียหาย</label>
         <label class="chip ${view.show.test ? 'on' : ''}"><input type="checkbox" name="b3show" value="test" ${view.show.test ? 'checked' : ''}>■ จุดทดสอบ</label>
-        <label class="chip ${view.stacks ? 'on' : ''}"><input type="checkbox" name="b3stack" ${view.stacks ? 'checked' : ''}>│ เส้นแนวที่พบซ้ำหลายชั้น</label></div>
+        <label class="chip ${view.stacks ? 'on' : ''}"><input type="checkbox" name="b3stack" ${view.stacks ? 'checked' : ''}>│ เส้นแนวที่พบซ้ำหลายชั้น</label>
+        ${planFloors(bundle.floors).some(f => contourReady(f)) ? `<label class="chip ${view.contour !== false ? 'on' : ''}"><input type="checkbox" name="b3ct" ${view.contour !== false ? 'checked' : ''}>〰 เส้นชั้นความสูง (Contour)</label>` : ''}</div>
       <div class="b3-row"><b>หมวด</b>${chips('b3cat', CATS.map(c => [c.id, c.label]), view.cats)}</div>
       <div class="b3-row"><b>ระดับความเสียหาย</b>${chips('b3sev', [...[...sevs.entries()].map(([l, c]) => [l, l, c]), ['__none', 'ยังไม่ระบุ', '#94a3b8']], view.sevs)}</div>
       <div class="b3-row"><b>ผลทดสอบ</b>${chips('b3pass', Object.entries(PASS).map(([k, v]) => [k, v.label, v.color]), view.pass)}</div>
@@ -341,6 +345,7 @@ export async function openBuilding3d(ctx) {
     i.closest('.chip').classList.toggle('on', i.checked);
     view.show = { defect: !!$('[name=b3show][value=defect]', el).checked, test: !!$('[name=b3show][value=test]', el).checked };
     view.stacks = !!$('[name=b3stack]', el).checked;
+    if ($('[name=b3ct]', el)) view.contour = !!$('[name=b3ct]', el).checked;
     view.cats = readChips('b3cat', CATS.length); view.sevs = readChips('b3sev', sevs.size + 1); view.pass = readChips('b3pass', 3);
     persist(); rebuild();
   });
