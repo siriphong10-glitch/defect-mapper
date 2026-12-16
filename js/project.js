@@ -81,6 +81,32 @@ export function suggestNo(project, defects) {
   return s;
 }
 
+// Close the gaps left by deleted pins, keeping the order: 1,2,…,20,22,23,…,31,33 → 1,…,20,21,22,…,30,31.
+// Numbers that share a prefix/suffix (e.g. A-05, UPV-03) are closed up within that group, padding kept.
+// Equal numbers stay equal (duplicates are fixed by hand); text without digits is left alone.
+// Returns Map(original string → new string) for the values that change.
+export function compactNumbers(values) {
+  const parse = (v) => { const m = String(v ?? '').trim().match(/^(.*?)(\d+)(\D*)$/); return m ? { pre: m[1], digits: m[2], post: m[3], n: parseInt(m[2], 10) } : null; };
+  const groups = new Map();
+  for (const v of new Set(values.map(x => String(x ?? '').trim()))) {
+    const p = parse(v); if (!p) continue;
+    const k = (p.pre + '\u0000' + p.post).toLowerCase();
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ v, ...p });
+  }
+  const out = new Map();
+  for (const list of groups.values()) {
+    const nums = [...new Set(list.map(x => x.n))].sort((a, b) => a - b);
+    const rank = new Map(nums.map((n, i) => [n, i + 1]));
+    for (const x of list) {
+      const nv = x.pre + String(rank.get(x.n)).padStart(x.digits.length, '0') + x.post;
+      if (nv !== x.v) out.set(x.v, nv);
+    }
+  }
+  return out;
+}
+export const dupNumbers = (values) => { const seen = new Map(); values.forEach(v => { const k = normNo(v); if (k) seen.set(k, (seen.get(k) || 0) + 1); }); return new Set([...seen].filter(([, c]) => c > 1).map(([k]) => k)); };
+
 export function sortDefects(defects, floors) {
   const fo = new Map(floors.map((f, i) => [f.id, i]));
   return [...defects].sort((a, b) => naturalCmp(a.no, b.no) || (fo.get(a.floorId) ?? 0) - (fo.get(b.floorId) ?? 0));

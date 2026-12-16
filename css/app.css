@@ -602,3 +602,7 @@ body:has(.ws-right:not(.closed)) .credit { right: calc(30% + 14px); }
 .ct-msg[hidden] { display: none; }
 .ct-panel td input[data-k=x], .ct-panel td input[data-k=y], .ct-panel td input[data-k=ha], .ct-panel td input[data-k=va], .ct-panel td input[data-k=sd] { min-width: 100px; }
 .ct-panel td input[data-k=ls] { min-width: 44px; width: 52px; }
+.lrenum { margin-left: auto; padding: 1px 8px; font-size: 12.5px; font-weight: 500; }
+.dupnote { color: #b45309; font-weight: 600; font-size: 12px; }
+.badge.dup { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #f59e0b; }
+.err.warn { color: #b45309; }

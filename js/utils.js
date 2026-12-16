@@ -57,7 +57,7 @@ export function modal({ title, body, actions = [], wide = false, onClose, dismis
 
 export function confirmBox(message, { ok = 'ยืนยัน', danger = false, title = 'ยืนยัน' } = {}) {
   return modal({
-    title, body: `<p>${esc(message)}</p>`,
+    title, body: `<p style="white-space:pre-line">${esc(message)}</p>`,
     actions: [{ label: 'ยกเลิก', value: false }, { label: ok, kind: danger ? 'danger' : 'primary', value: true }],
   }).done.then(v => !!v);
 }

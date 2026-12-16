@@ -229,8 +229,8 @@ export async function projectDialog(existing = null, onSaved = null) {
     </div>
     <div class="fld"><span>การรันลำดับเลขตำแหน่ง ${isNew ? '* (กรุณาเลือก)' : ''}</span>
       <div class="num-choice">
-        <label><input type="radio" name="numbering" value="auto" ${p.numbering === 'auto' ? 'checked' : ''}><b>ให้โปรแกรมรันอัตโนมัติ</b><span class="hint">1, 2, 3 … เรียงตามลำดับการปัก แก้ตัวเลขเองไม่ได้ (สั่งเรียงลำดับใหม่ได้)</span></label>
-        <label><input type="radio" name="numbering" value="manual" ${p.numbering === 'manual' ? 'checked' : ''}><b>ให้ผู้ใช้กำหนดเอง</b><span class="hint">พิมพ์เลขได้เอง เช่น 12, A-05 ระบบเสนอเลขถัดไปให้ และตรวจไม่ให้ซ้ำกัน</span></label>
+        <label><input type="radio" name="numbering" value="auto" ${p.numbering === 'auto' ? 'checked' : ''}><b>ให้โปรแกรมรันอัตโนมัติ</b><span class="hint">1, 2, 3 … เรียงตามลำดับการปัก แก้เลขเองได้เมื่อจำเป็น และกด “รันเลขใหม่” เพื่อปิดช่องเลขที่หายไปได้</span></label>
+        <label><input type="radio" name="numbering" value="manual" ${p.numbering === 'manual' ? 'checked' : ''}><b>ให้ผู้ใช้กำหนดเอง</b><span class="hint">พิมพ์เลขได้เอง เช่น 12, A-05 ระบบเสนอเลขถัดไปให้ และเตือนเมื่อเลขซ้ำ</span></label>
       </div>
       <span class="err" id="numErr"></span>
     </div>

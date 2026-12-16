@@ -4,7 +4,7 @@ import { blobUrl } from './db.js';
 import { buildingModel, viewOf, checklist, levelsOf, planFloors, refsOf, PASS, floorPinned } from './building.js';
 import { CATS } from './export.js';
 import { fieldByRole } from './templates.js';
-import { drawContour, contourReady } from './contour.js';
+import { drawContour, contourReady, contourKey } from './contour.js';
 
 let THREE_P = null;
 async function three() {
@@ -18,7 +18,7 @@ const smallScreen = () => matchMedia('(max-width: 700px)').matches || (navigator
 const texCache = new Map();
 async function planTexture(T, f, maxTex, contour = false) {
   const ct = contour && contourReady(f);
-  const key = `${f.blobId}|${maxTex}` + (ct ? '|' + f.id + JSON.stringify(f.contour) : '');
+  const key = `${f.blobId}|${maxTex}` + (ct ? '|' + f.id + contourKey(f) : '');
   if (texCache.has(key)) return texCache.get(key);
   const p = (async () => {
     const url = await blobUrl(f.blobId);

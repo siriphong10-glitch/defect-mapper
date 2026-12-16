@@ -6,8 +6,37 @@ export const CT_COLOR = { minor: '#8b5a2b', major: '#4a2a0f', datum: '#e8590c' }
 const STOPS = [[38, 120, 94], [128, 186, 106], [234, 220, 140], [226, 166, 92], [176, 104, 62], [122, 78, 66]];
 export function ramp(t) { t = Math.max(0, Math.min(1, t)) * (STOPS.length - 1); const i = Math.min(STOPS.length - 2, Math.floor(t)), f = t - i; return STOPS[i].map((v, k) => Math.round(v + (STOPS[i + 1][k] - v) * f)); }
 
-const cache = new Map(); // floor id → { key, m }
+// ---- sources: each level-survey pin (test station with tests.levelCt) is one surveyed area with its own data,
+// reference points and contour; a floor can have several. floor.contour (before pins existed) still counts as one.
+// A source looks like a floor to the functions below: { id, contour, w, h, scale, name, blobId }.
+let PINS = () => [];
+export const setContourPins = (getter) => { PINS = typeof getter === 'function' ? getter : () => getter || []; };
+export const CT_TEST = 'levelCt';
+export function pinSource(floor, st, label = '') {
+  return { id: 'ct:' + st.id, contour: st.tests[CT_TEST], w: floor.w, h: floor.h, scale: floor.scale, blobId: floor.blobId, floorId: floor.id,
+    name: `${floor.name}${label ? ' · ' + label : ''}`, station: st };
+}
+export function sourcesOf(floor, { withEmpty = false } = {}) {
+  if (!floor) return [];
+  const out = [];
+  if (floor.contour?.data) out.push(Object.assign(Object.create(floor), { legacy: true }));
+  for (const st of PINS()) {
+    if (st.floorId !== floor.id || !st.tests?.[CT_TEST]) continue;
+    if (!withEmpty && !st.tests[CT_TEST].data) continue;
+    out.push(pinSource(floor, st, st.codes?.[CT_TEST] || st.code));
+  }
+  return out;
+}
+const isSource = (x) => !!(x && (x.station || x.legacy));
+const srcs = (x) => (isSource(x) ? [x] : sourcesOf(x));
+export const contourKey = (floor) => sourcesOf(floor).map(s => s.id + JSON.stringify(s.contour)).join('|');
+
+const cache = new Map(); // source id → { key, m }
 export function contourOf(floor) {
+  if (!isSource(floor) && !floor?.contour?.data) { const s = sourcesOf(floor); floor = s.find(x => contourOfOne(x)?.ready) || s[0]; }
+  return contourOfOne(floor);
+}
+function contourOfOne(floor) {
   const c = floor?.contour;
   if (!c?.data) return null;
   const key = JSON.stringify([c.data, c.refs || null, c.fit || 'sim']);
@@ -28,7 +57,7 @@ export function contourOf(floor) {
   cache.set(floor.id, { key, m });
   return m;
 }
-export const contourReady = (floor) => !!contourOf(floor)?.ready;
+export const contourReady = (floor) => srcs(floor).some(s => !!contourOfOne(s)?.ready);
 export const contourOpacity = (floor) => { const o = +floor?.contour?.opacity; return o >= 0 && o <= 1 ? o : 0.45; };
 export const contourNote = (m) => `เส้นชั้นความสูง ทุก ${m.S.iv} ม. · ระดับ ±0.000 ที่จุด ${m.S.datum}${Math.abs(m.S.dval) > 0.0005 ? ` (= ${sgn(m.S.dval)})` : ''}`;
 
@@ -93,8 +122,13 @@ export function labelSpots(m, sc, minLen = 110, every = 420) {
 }
 
 // ---- canvas (report plans, plan images, 3D textures). ox, oy = where plan pixel (0,0) lands; sc = canvas px per plan px
-export function drawContour(ctx, floor, ox, oy, sc, pxPerMm, { fill = true, labels = true, note = true } = {}) {
-  const m = contourOf(floor);
+export function drawContour(ctx, floor, ox, oy, sc, pxPerMm, opt = {}) {
+  let any = false, i = 0;
+  for (const s of srcs(floor)) if (drawOne(ctx, s, ox, oy, sc, pxPerMm, { ...opt, noteRow: i }, floor.h)) { any = true; i++; }
+  return any;
+}
+function drawOne(ctx, floor, ox, oy, sc, pxPerMm, { fill = true, labels = true, note = true, noteRow = 0 } = {}, planH = floor.h) {
+  const m = contourOfOne(floor);
   if (!m?.ready) return false;
   const mm = (v) => v * pxPerMm;
   ctx.save();
@@ -117,12 +151,12 @@ export function drawContour(ctx, floor, ox, oy, sc, pxPerMm, { fill = true, labe
     const [x, y] = [ox + m.datumPt[0] * sc, oy + m.datumPt[1] * sc], r = mm(1.6);
     ctx.strokeStyle = CT_COLOR.datum; ctx.lineWidth = mm(0.4);
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.moveTo(x - r * 1.7, y); ctx.lineTo(x + r * 1.7, y); ctx.moveTo(x, y - r * 1.7); ctx.lineTo(x, y + r * 1.7); ctx.stroke();
-    const t = `±0.000 (${m.S.datum})`; ctx.font = `700 ${mm(2.6)}px Sarabun, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.lineWidth = mm(0.9);
+    const t = `±0.000 (${m.S.datum})${floor.station ? ' · ' + (floor.station.codes?.[CT_TEST] || floor.station.code) : ''}`; ctx.font = `700 ${mm(2.6)}px Sarabun, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.lineWidth = mm(0.9);
     ctx.strokeStyle = '#fff'; ctx.strokeText(t, x + r * 1.4, y - r); ctx.fillStyle = CT_COLOR.datum; ctx.fillText(t, x + r * 1.4, y - r);
   }
   if (note) {
-    const t = contourNote(m); ctx.font = `400 ${mm(2.6)}px Sarabun, sans-serif`;
-    const w = ctx.measureText(t).width + mm(3), hh = mm(4.6), X = ox + mm(1.5), Y = oy + floor.h * sc - hh - mm(1.5);
+    const t = (floor.station ? (floor.station.codes?.[CT_TEST] || floor.station.code) + ': ' : '') + contourNote(m); ctx.font = `400 ${mm(2.6)}px Sarabun, sans-serif`;
+    const w = ctx.measureText(t).width + mm(3), hh = mm(4.6), X = ox + mm(1.5), Y = oy + planH * sc - (hh + mm(1.5)) * (noteRow + 1);
     ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillRect(X, Y, w, hh); ctx.strokeStyle = CT_COLOR.minor; ctx.lineWidth = mm(0.2); ctx.strokeRect(X, Y, w, hh);
     ctx.fillStyle = CT_COLOR.major; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, X + mm(1.5), Y + hh / 2);
   }
@@ -132,7 +166,11 @@ export function drawContour(ctx, floor, ox, oy, sc, pxPerMm, { fill = true, labe
 
 // level and slope at a plan pixel (null outside the surveyed area)
 export function levelAt(floor, x, y) {
-  const m = contourOf(floor);
+  for (const s of srcs(floor)) { const r = levelAtOne(s, x, y); if (r) return { ...r, src: s }; }
+  return null;
+}
+function levelAtOne(floor, x, y) {
+  const m = contourOfOne(floor);
   if (!m?.ready) return null;
   const [E, N] = m.F.inv(x, y);
   const r = Topo.sample(m.S.P, m.S.Z, m.S.T, E - m.S.ox, N - m.S.oy);

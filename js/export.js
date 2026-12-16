@@ -453,7 +453,7 @@ export async function exportDialog(projectId, initialFmt = 'word') {
       ${ckb('xlsCoords', 'เพิ่มคอลัมน์พิกัดตำแหน่งบนแปลน (X, Y เป็น % ของแปลน)', pref('xlsCoords', false))}
     </div>
     <div class="exp-opts" data-for="word pdf image pack">
-      ${(() => { const n = contourFloors(floors); return `<label class="ck"><input type="checkbox" name="ctOn" ${n && pref('contour', true) ? 'checked' : ''} ${n ? '' : 'disabled'}><span>แสดงเส้นชั้นความสูง (Contour) บนแปลน<br><span class="hint">${n ? `มีข้อมูลระดับพื้นพร้อมใช้ ${n} ชั้น — ชั้นอื่นแสดงแปลนตามปกติ` : 'ยังไม่มีชั้นที่มีข้อมูลระดับพื้นและจุดอ้างอิงครบ (เมนู “⋮ จัดการชั้น” → ระดับพื้น (Contour))'}</span></span></label>`; })()}
+      ${(() => { const n = contourFloors(floors); return `<label class="ck"><input type="checkbox" name="ctOn" ${n && pref('contour', true) ? 'checked' : ''} ${n ? '' : 'disabled'}><span>แสดงเส้นชั้นความสูง (Contour) บนแปลน<br><span class="hint">${n ? `มีข้อมูลระดับพื้นพร้อมใช้ ${n} ชั้น — ชั้นอื่นแสดงแปลนตามปกติ` : 'ยังไม่มีหมุดพื้นที่สำรวจระดับ (Contour) ที่มีข้อมูลและจุดอ้างอิงครบ'}</span></span></label>`; })()}
       <label class="ck"><input type="checkbox" name="b3img" ${b3ok && pref('b3img', false) ? 'checked' : ''} ${b3ok ? '' : 'disabled'}><span>แนบภาพอาคาร 3 มิติ (มุมมองและตัวกรองที่ตั้งไว้ล่าสุด)<br><span class="hint">${b3ok ? 'Word/PDF: เพิ่มหน้าภาพอาคาร 3 มิติท้ายเล่ม • รูปแปลน/แพ็กข้อมูล: เพิ่มไฟล์ PNG' : 'ใช้ได้เมื่อตั้งจุดอ้างอิงร่วมครบ (เมนู “⋮ จัดการชั้น” → จุดอ้างอิงร่วม)'}</span></span></label>
     </div>
     <div class="exp-opts" data-for="pack">

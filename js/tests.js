@@ -424,7 +424,24 @@ BUILTIN.tsBeam = {
   },
 };
 
-export const BUILTIN_ORDER = ['ferro', 'upv', 'rebound', 'core', 'halfcell', 'carbonation', 'chloride', 'hardness', 'level', 'deflection', 'tsBeam', 'plumb', 'crack', 'tsCrack', 'loadtest'];
+// ------------------------------------------------------------------ ระดับพื้นสำหรับ Contour (1 หมุด = 1 พื้นที่สำรวจ มีข้อมูล จุดอ้างอิง และเส้น Contour ของตัวเอง)
+// value: { data (survey, topo.js), refs [{id, pt}], fit, opacity, sum, at } — opened from the card (contour editor)
+BUILTIN.levelCt = {
+  label: 'ระดับพื้นสำหรับ Contour (กล้องระดับ)', short: 'Contour', prefix: 'CT', cat: 'ค. รูปทรงและการเสียรูป', locationFirst: true, contour: true,
+  fields: [],
+  criteriaNote: 'ปักหมุดที่พื้นที่สำรวจก่อน แล้วเปิดจากการ์ดเพื่อกรอกตำแหน่งจุด (X, Y หรือจากกล้อง Total Station) และค่าอ่านไม้ระดับ ปักจุดอ้างอิง 2–3 จุดบนแปลน แล้วเส้นชั้นความสูงจะแสดงบนแปลน ในไฟล์ส่งออก และในภาพอาคาร 3 มิติ',
+  calc(v) {
+    const s = v.sum;
+    if (!s || !s.n) return { out: [], level: null };
+    const f3 = (x) => (x > 0.0005 ? '+' : '') + (+x).toFixed(3);
+    const out = [{ key: 'n', label: 'จำนวนจุดระดับ', value: s.n, unit: 'จุด' }];
+    if (s.zmin != null) out.push({ key: 'zmin', label: 'ระดับต่ำสุด', value: f3(s.zmin), unit: 'ม.' }, { key: 'zmax', label: 'ระดับสูงสุด', value: f3(s.zmax), unit: 'ม.' }, { key: 'dz', label: 'ผลต่างระดับ', value: Math.round((s.zmax - s.zmin) * 1000), unit: 'มม.' });
+    if (s.iv) out.push({ key: 'iv', label: 'ช่วงเส้นชั้นความสูง', value: s.iv, unit: 'ม.' });
+    return { out, level: 'info', grade: s.ready ? `ผลต่างระดับ ${Math.round((s.zmax - s.zmin) * 1000)} มม.` : s.fitted ? 'ข้อมูลยังสร้างเส้นชั้นไม่ได้' : 'ยังไม่ได้ปักจุดอ้างอิงบนแปลน', value: s.zmax != null ? (s.zmax - s.zmin) * 1000 : null };
+  },
+};
+
+export const BUILTIN_ORDER = ['ferro', 'upv', 'rebound', 'core', 'halfcell', 'carbonation', 'chloride', 'hardness', 'level', 'levelCt', 'deflection', 'tsBeam', 'plumb', 'crack', 'tsCrack', 'loadtest'];
 export const PRESETS = [
   { label: 'สถานีทดสอบ: Ferro Scan + UPV + Rebound', ids: ['ferro', 'upv', 'rebound'] },
 ];

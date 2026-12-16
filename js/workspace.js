@@ -1,7 +1,7 @@
 import { db, uid, blobUrl, forgetUrl } from './db.js';
 import { $, $$, esc, h, modal, confirmBox, promptBox, toast, pickFiles, compressImage, debounce, naturalCmp,
   loadImage, polyArea, centroid } from './utils.js';
-import { loadBundle, touch, suggestNo, isDuplicateNo, renumberAll } from './project.js';
+import { loadBundle, touch, suggestNo, isDuplicateNo, renumberAll, compactNumbers, dupNumbers, normNo } from './project.js';
 import { TYPE_LABELS, fieldByRole, severityInfo, NO_SEVERITY_COLOR, textOn, defectTitle, groupKey, parseQty, fmtQty, repairQty, QTY_UNITS } from './templates.js';
 import { dropdown, projectDialog, editLogin } from './app.js';
 import * as sync from './sync.js';
@@ -11,8 +11,8 @@ import { canOverhead, isOverhead, upperFloor, similarity, overheadView, joinName
 import { renderDashboard, exportDashboardPng } from './dashboard.js';
 import { refsOf, refsReady, floorPinned, checklist } from './building.js';
 import { openBuilding3d } from './building3d.js';
-import { contourOf, contourReady, contourOpacity, fillUrl, labelSpots, levelAt, showOnPlan, setShowOnPlan, CT_COLOR } from './contour.js';
-import { computeSurvey, fixData, fitPlan, sgn } from './topo.js';
+import { contourOf, contourReady, contourOpacity, fillUrl, labelSpots, levelAt, showOnPlan, setShowOnPlan, CT_COLOR, setContourPins, sourcesOf, pinSource, CT_TEST } from './contour.js';
+import { computeSurvey, fixData, fitPlan, floorFit, sgn } from './topo.js';
 import './keypad.js';
 
 const ICON = {
@@ -41,6 +41,7 @@ let S = null; // workspace state
 window.__dm = { get S() { return S; } }; // for debugging/tests
 
 export async function openWorkspace(root, projectId) {
+  setContourPins(() => S.tests || []);
   if (sync.REMOTE) {
     if (!(await db.get('projects', projectId))) root.innerHTML = '<div class="empty" style="padding-top:120px">กำลังโหลดโครงการจากระบบกลาง…</div>';
     try {
@@ -64,6 +65,7 @@ export async function openWorkspace(root, projectId) {
   document.title = b.project.name + ' — Inspect Recorder';
   renderShell();
   await selectFloor(S.floorId, true);
+  if (S.floors.some(f => f.contour?.data) && canEdit()) { try { await migrateFloorContours(); renderList(); renderPins(); renderContour(); renderTools(); } catch (e) { console.warn(e); } }
   if (S.mode === 'overview') renderDash();
   startPolling();
   // มีจุดทดสอบ Total Station: เตรียมโปรแกรมและข้อมูลกล้องไว้ในเครื่องเงียบ ๆ ตอนยังมีสัญญาณ (เปิดหมุดได้ทันที / ใช้ได้ตอนไม่มีสัญญาณ)
@@ -143,7 +145,7 @@ function renderShell() {
     <div class="ws-main">
       <aside class="ws-left ${localStorage.getItem('dm_left_collapsed') === '1' ? 'collapsed' : ''}" id="left">
         <button class="ltoggle" id="lToggle" title="ซ่อน/แสดงรายการความเสียหาย ( [ )"></button>
-        <div class="lhead"><h4><span class="seg lscope" id="lScope"><button type="button" data-scope="floor" class="${listScope() === 'floor' ? 'on' : ''}">ชั้นนี้</button><button type="button" data-scope="all" class="${listScope() === 'all' ? 'on' : ''}">ทั้งโครงการ</button></span><span class="muted" id="lcount"></span></h4>
+        <div class="lhead"><h4><span class="seg lscope" id="lScope"><button type="button" data-scope="floor" class="${listScope() === 'floor' ? 'on' : ''}">ชั้นนี้</button><button type="button" data-scope="all" class="${listScope() === 'all' ? 'on' : ''}">ทั้งโครงการ</button></span><span class="muted" id="lcount"></span><button type="button" class="btn sm ghost edit-only lrenum" id="lRenum" title="ปิดช่องเลขที่หายไปหลังลบจุด โดยคงลำดับเดิม เช่น ลบจุด 21 แล้ว 22 → 21">⇅ รันเลขใหม่</button></h4>
           <div class="lrow"><input class="inp" id="lfilter" type="text" placeholder="${isTest() ? 'ค้นหารหัส / ชนิดการทดสอบ' : 'ค้นหาเลข / หัวข้อ'}">
           <select class="inp" id="lsort" title="การเรียงรายการ">${(isTest()
             ? [['no', 'เรียงตามรหัส'], ['test', 'จัดกลุ่มตามการทดสอบ']]
@@ -210,6 +212,7 @@ function renderShell() {
     { label: '📐 เตรียมข้อมูลกล้องไว้ใช้หน้างาน (ใช้ได้แม้ไม่มีสัญญาณ)', fn: async () => { toast('กำลังดึงโปรแกรมและข้อมูลกล้อง…'); try { const m = await import('./tscm.js'); await m.prepare(P()); } catch (e) { toast('เตรียมไม่สำเร็จ: ' + e.message, 'error', 5000); } } },
   ]);
   $('#lfilter').oninput = (e) => { S.filter = e.target.value; renderList(); };
+  if ($('#lRenum')) $('#lRenum').onclick = closeNumberGaps;
   $$('#lScope [data-scope]').forEach(b => b.onclick = () => {
     try { localStorage.setItem('dm_list_scope', b.dataset.scope); } catch { /* */ }
     $$('#lScope button').forEach(x => x.classList.toggle('on', x === b)); renderList();
@@ -276,6 +279,38 @@ function renderTitle() {
 
 function refreshAll() { renderTabs(); renderList(); renderPins(); renderRight(); if (S.mode === 'overview') renderDash(); }
 
+// "รันเลขใหม่": close the gaps left by deleted pins (defects: number; tests: each test's code), order kept.
+// Never automatic — a deleted pin's number may be reused on purpose for a replacement pin.
+async function closeNumberGaps() {
+  if (!canEdit()) return;
+  const test = isTest();
+  const items = test ? S.tests : S.defects;
+  const values = test ? items.flatMap(st => Object.values(st.codes || {}).concat(Object.keys(st.codes || {}).length ? [] : [st.code])) : items.map(d => d.no);
+  const map = compactNumbers(values);
+  const dups = dupNumbers(values);
+  const dupTxt = dups.size ? `\n\nมีเลขซ้ำ ${dups.size} เลข (${[...dups].slice(0, 6).join(', ')}${dups.size > 6 ? ' …' : ''}) — คงไว้ตามเดิม แก้เองได้ที่ช่องเลขของจุดนั้น` : '';
+  if (!map.size) { toast(`เลข${test ? 'รหัส' : 'ลำดับ'}เรียงต่อกันอยู่แล้ว ไม่มีช่องว่าง${dups.size ? ` • มีเลขซ้ำ ${dups.size} เลข` : ''}`, dups.size ? 'error' : 'ok', 4000); return; }
+  const pairs = [...map].sort((a, b) => naturalCmp(a[0], b[0]));
+  const ex = pairs.slice(0, 10).map(([a, b]) => `${a} → ${b}`).join(', ') + (pairs.length > 10 ? ` และอีก ${pairs.length - 10}` : '');
+  if (!(await confirmBox(`รันเลขใหม่ทั้งโครงการ (${test ? 'จุดทดสอบ' : 'ความเสียหาย'}) โดยคงลำดับเดิม — เลขจะเปลี่ยน ${pairs.length} เลข\n${ex}${dupTxt}`))) return;
+  let n = 0;
+  for (const it of items) {
+    let changed = false;
+    if (test) {
+      for (const [k, c] of Object.entries(it.codes || {})) { const nv = map.get(String(c).trim()); if (nv) { it.codes[k] = nv; changed = true; } }
+      const ids = Object.keys(it.tests || {});
+      const nc = ids.length ? it.codes[ids[0]] : map.get(String(it.code).trim());
+      if (nc && nc !== it.code) { it.code = nc; changed = true; }
+    } else {
+      const nv = map.get(String(it.no).trim()); if (nv) { it.no = nv; changed = true; }
+    }
+    if (changed) { it.updatedAt = Date.now(); await db.put('defects', it); n++; }
+  }
+  await touch(P());
+  refreshAll();
+  toast(`รันเลขใหม่แล้ว ${n} จุด`, 'ok');
+}
+
 async function renumber() {
   if (P().numbering === 'manual' && !(await confirmBox('เรียงเลขใหม่เป็น 1…n ตามลำดับชั้นและเลขเดิม? เลขที่กำหนดเองไว้จะถูกแทนที่'))) return;
   await renumberAll(P(), S.floors, S.defects);
@@ -309,8 +344,7 @@ function renderTabs() {
     { label: '⧉ ทำสำเนาชั้น (ใช้แปลนเดียวกัน เช่น ชั้นทั่วไป)', fn: () => duplicateFloor(f) },
     { label: '⬆ ชั้นด้านบน / จัดตำแหน่งแปลนให้ตรงกัน', fn: () => alignDialog(f) },
     { label: '⌖ จุดอ้างอิงร่วม (ภาพอาคาร 3 มิติ)', fn: () => refsDialog(f.id) },
-    { label: '〰 ระดับพื้น (Contour) — ข้อมูลสำรวจระดับ', fn: () => openContour(f) },
-    { label: '📍 จุดอ้างอิง Contour บนแปลน', fn: () => contourRefsDialog(f) },
+    { label: '〰 ระดับพื้น (Contour) — ปักหมุดพื้นที่สำรวจระดับใหม่', fn: async () => { if (S.floorId !== f.id) await selectFloor(f.id); startContourPin(); } },
     ...(i > 0 ? [{ label: '↑ ย้ายลำดับขึ้น', fn: () => moveFloor(f, -1) }] : []),
     ...(i < S.floors.length - 1 ? [{ label: '↓ ย้ายลำดับลง', fn: () => moveFloor(f, 1) }] : []),
     '-',
@@ -687,10 +721,10 @@ async function refsDialog(focusId = null) {
 }
 
 // ---------------------------------------------------------------- ระดับพื้น (Contour) on the plan
-// floor.contour = { data (survey), refs [{id, pt}], fit 'sim'|'aff', opacity } — see topo.js
+// each level-survey pin (test station, tests.levelCt = { data, refs [{id, pt}], fit, opacity, sum }) is one area; see contour.js
 function contourTool() {
   const f = curFloor();
-  if (!f || (!canEdit() && !f.contour?.data)) return '';
+  if (!f || (!canEdit() && !sourcesOf(f).length)) return '';
   const ready = contourReady(f);
   return `<span class="ct-split"><button class="tool ${showOnPlan() && ready ? 'on' : ''}" id="tCt" title="แสดง/ซ่อนเส้นชั้นความสูง (Contour) บนแปลน${ready ? '' : ' — ยังไม่พร้อม'}">${ICON.contour}<span>Contour${ready ? '' : ' ○'}</span><kbd>G</kbd></button><button class="tool ct-more" id="tCtMenu" title="ตัวเลือก Contour">▾</button></span>`;
 }
@@ -699,18 +733,21 @@ function bindContourTool(bar) {
   t.onclick = toggleContour;
   $('#tCtMenu', bar).onclick = (e) => {
     const f = curFloor(); if (!f) return;
-    const op = contourOpacity(f), ed = canEdit();
+    const ed = canEdit(), all = sourcesOf(f, { withEmpty: true });
+    const op = all.length ? contourOpacity(all[0]) : 0.45;
+    const label = (s) => s.station ? (s.station.codes?.[CT_TEST] || s.station.code) : 'ข้อมูลเดิมของชั้น';
     dropdown(e.currentTarget, [
-      { label: ed ? '〰 กรอก / แก้ข้อมูลสำรวจระดับ' : '〰 ดูข้อมูลสำรวจระดับ', fn: () => openContour(f) },
-      ...(ed ? [{ label: '📍 จุดอ้างอิง Contour บนแปลน', fn: () => contourRefsDialog(f) }] : []),
-      ...(ed && f.contour?.data ? ['-', ...[[0, 'ไม่ระบายสี'], [0.3, 'ระบายสีอ่อน (30%)'], [0.45, 'ระบายสีปานกลาง (45%)'], [0.65, 'ระบายสีเข้ม (65%)']].map(([v, l]) => ({
-        label: `${Math.abs(op - v) < 0.01 ? '● ' : '○ '}${l}`, fn: async () => { const cur = S.floors.find(x => x.id === f.id) || f; cur.contour = { ...(cur.contour || {}), opacity: v }; await db.put('floors', cur); await touch(P()); renderContour(); } }))] : []),
+      ...(ed ? [{ label: '＋ ปักหมุดพื้นที่สำรวจระดับ (Contour) ใหม่', fn: startContourPin }] : []),
+      ...all.flatMap(s => ['-', { label: `〰 ${label(s)}: ${ed ? 'กรอก / แก้ข้อมูลสำรวจระดับ' : 'ดูข้อมูลสำรวจระดับ'}`, fn: () => openContour(s) },
+        ...(ed && s.contour?.data ? [{ label: `📍 ${label(s)}: จุดอ้างอิงบนแปลน`, fn: () => contourRefsDialog(s) }] : [])]),
+      ...(ed && all.some(s => s.contour?.data) ? ['-', ...[[0, 'ไม่ระบายสี'], [0.3, 'ระบายสีอ่อน (30%)'], [0.45, 'ระบายสีปานกลาง (45%)'], [0.65, 'ระบายสีเข้ม (65%)']].map(([v, l]) => ({
+        label: `${Math.abs(op - v) < 0.01 ? '● ' : '○ '}${l}`, fn: async () => { for (const s of all) await saveContour(s, { opacity: v }, { quiet: true }); await touch(P()); renderContour(); } }))] : []),
     ]);
   };
 }
-function contourProblem(f) {
-  const c = f?.contour;
-  if (!c?.data) return 'ชั้นนี้ยังไม่มีข้อมูลสำรวจระดับ — เปิดเมนู ▾ ข้าง Contour เพื่อกรอกข้อมูล';
+function contourProblem(f0) {
+  const f = sourcesOf(f0)[0];
+  if (!f) return sourcesOf(f0, { withEmpty: true }).length ? 'หมุด Contour ในชั้นนี้ยังไม่มีข้อมูลสำรวจระดับ — กดที่หมุดแล้วเลือก “กรอก / แก้ข้อมูลสำรวจระดับ”' : 'ชั้นนี้ยังไม่มีหมุดพื้นที่สำรวจระดับ — เมนู ▾ ข้าง Contour → “ปักหมุดพื้นที่สำรวจระดับใหม่”';
   const m = contourOf(f);
   if (!m.S.T.length) return 'ข้อมูลสำรวจยังสร้างพื้นผิวไม่ได้ (ต้องมีจุดที่มีพิกัดและค่าอ่านไม้อย่างน้อย 3 จุด)';
   if (!m.F) return 'ยังไม่ได้ปักจุดอ้างอิง Contour บนแปลน (อย่างน้อย 2 จุด แนะนำ 3 จุด)';
@@ -725,11 +762,15 @@ function toggleContour() {
   else toast(on ? 'แสดงเส้นชั้นความสูงบนแปลน' : 'ซ่อนเส้นชั้นความสูง');
 }
 function renderContour() {
-  const g = $('#ctLines'), img = $('#ctFill');
+  const g = $('#ctLines'), fills = $('#ctFills');
   if (!g) return;
-  g.innerHTML = ''; img.style.display = 'none';
+  g.innerHTML = ''; fills.innerHTML = '';
   const f = curFloor();
   if (!f || !showOnPlan()) return;
+  const tok = S.ctTok = {};
+  for (const src of sourcesOf(f)) drawContourSvg(src, g, fills, tok);
+}
+function drawContourSvg(f, g, fills, tok) {
   const m = contourOf(f);
   if (!m?.ready) return;
   for (const lv of m.lines) {
@@ -738,9 +779,9 @@ function renderContour() {
   }
   const op = contourOpacity(f);
   if (op > 0) {
-    const tok = S.ctTok = {};
     fillUrl(m).then(u => {
       if (S.ctTok !== tok || !u || !m.fill) return;
+      const img = svgEl('image', { preserveAspectRatio: 'none' }, fills);
       img.setAttribute('href', u); img.setAttribute('x', m.fill.x); img.setAttribute('y', m.fill.y);
       img.setAttribute('width', m.fill.w); img.setAttribute('height', m.fill.h);
       img.style.opacity = op; img.style.imageRendering = 'pixelated'; img.style.display = '';
@@ -751,8 +792,11 @@ function renderContourTop() {
   const g = $('#ctTop');
   if (!g) return;
   g.innerHTML = '';
-  const f = curFloor();
-  if (!f || !showOnPlan() || !S.img) return;
+  const f0 = curFloor();
+  if (!f0 || !showOnPlan() || !S.img) return;
+  for (const src of sourcesOf(f0)) drawContourTop(src, g);
+}
+function drawContourTop(f, g) {
   const m = contourOf(f);
   if (!m?.ready) return;
   const k = 1 / S.view.s;
@@ -765,7 +809,7 @@ function renderContourTop() {
     svgEl('path', { d: `M${x - 2 * r} ${y}H${x + 2 * r}M${x} ${y - 2 * r}V${y + 2 * r}`, stroke: CT_COLOR.datum, 'stroke-width': 2 * k }, g);
     svgEl('circle', { cx: x, cy: y, r, fill: 'none', stroke: CT_COLOR.datum, 'stroke-width': 2.2 * k }, g);
     const t = svgEl('text', { x: x + r * 1.5, y: y - r, 'font-size': 12 * k, 'font-weight': 700, fill: CT_COLOR.datum, stroke: '#fff', 'stroke-width': 3.5 * k, 'paint-order': 'stroke', 'font-family': 'Sarabun, sans-serif' }, g);
-    t.textContent = `±0.000 (${m.S.datum})`;
+    t.textContent = `±0.000 (${m.S.datum})${f.station ? ' · ' + (f.station.codes?.[CT_TEST] || f.station.code) : ''}`;
   }
 }
 let ctRaf = 0;
@@ -779,29 +823,90 @@ function contourHover(e) {
     if (!f || !showOnPlan() || !contourReady(f)) { tag.style.display = 'none'; return; }
     const w = toWorld(ev), r = levelAt(f, w.x, w.y);
     if (!r) { tag.style.display = 'none'; return; }
-    tag.textContent = `ระดับ ≈ ${sgn(r.z)} ม. · ความชัน ${r.slope.toFixed(1)}%`;
+    tag.textContent = `${r.src?.station && sourcesOf(f).length > 1 ? (r.src.station.codes?.[CT_TEST] || r.src.station.code) + ' · ' : ''}ระดับ ≈ ${sgn(r.z)} ม. · ความชัน ${r.slope.toFixed(1)}%`;
     tag.style.display = '';
   });
 }
-async function openContour(f0) {
-  const f = S.floors.find(x => x.id === f0.id) || f0;
+// a contour source is a level-survey pin (pinSource) or, for older projects, the floor itself (floor.contour)
+const freshSource = (src) => {
+  if (src.station) { const st = S.tests.find(x => x.id === src.station.id) || src.station; const fl = S.floors.find(x => x.id === st.floorId); return fl ? pinSource(fl, st, st.codes?.[CT_TEST] || st.code) : src; }
+  return S.floors.find(x => x.id === src.id) || src;
+};
+function ctSummary(c) {
+  try {
+    const Sv = computeSurvey(fixData(JSON.parse(JSON.stringify(c.data))));
+    const F = floorFit(c, Sv);
+    return { n: Sv.Z.length, zmin: Sv.Z.length ? +Sv.zmin.toFixed(4) : null, zmax: Sv.Z.length ? +Sv.zmax.toFixed(4) : null, iv: Sv.iv, fitted: !!F, ready: !!(F && Sv.T.length && Sv.levels.length) };
+  } catch { return null; }
+}
+async function saveContour(src0, patch, { quiet = false } = {}) {
+  const src = freshSource(src0);
+  if (src.station) {
+    const st = src.station;
+    const v = { ...(st.tests[CT_TEST] || {}), ...patch };
+    if (v.data) v.sum = ctSummary(v);
+    v.at = Date.now();
+    st.tests[CT_TEST] = v; st.updatedAt = Date.now();
+    await db.put('defects', st);
+  } else {
+    const cur = S.floors.find(x => x.id === src.id) || src;
+    cur.contour = { ...(cur.contour || {}), ...patch };
+    await db.put('floors', cur);
+  }
+  if (!quiet) await touch(P());
+}
+async function openContour(src0) {
+  if (!src0.station && !src0.legacy && !src0.contour?.data) { const l = sourcesOf(src0, { withEmpty: true }); if (!l.length) { startContourPin(); return; } src0 = l[0]; }
+  const f = freshSource(src0);
   const { openContourEditor } = await import('./contour-editor.js');
   openContourEditor({
     floor: f, projectName: P().name, editable: canEdit(),
     onSave: async (data) => {
-      const cur = S.floors.find(x => x.id === f.id) || f;
-      cur.contour = { ...(cur.contour || {}), data };
-      await db.put('floors', cur); await touch(P());
-      renderContour(); renderPins(); renderTools();
+      await saveContour(f, { data });
+      renderContour(); renderPins(); renderTools(); if (f.station && S.selectedId === f.station.id) renderRight(true);
     },
     onRefs: () => contourRefsDialog(f),
   });
 }
+// "＋ ปักหมุดพื้นที่สำรวจระดับ": test mode, set = [levelCt], place tool
+async function startContourPin() {
+  const ts = settingsOf(P());
+  if (!(ts.lastSet?.length === 1 && ts.lastSet[0] === CT_TEST)) S.ctPrevSet = ts.lastSet; // back to the usual set after this pin
+  ts.lastSet = [CT_TEST];
+  if (!isTest()) await setMode('test');
+  setTool('point'); renderTools();
+  toast('คลิกบนแปลนที่พื้นที่สำรวจระดับ แล้วกด “กรอก / แก้ข้อมูลสำรวจระดับ” ในการ์ดของหมุด', 'ok', 4500);
+}
+// older projects: the floor's single survey becomes a pin (one pin = one surveyed area)
+async function migrateFloorContours() {
+  if (!canEdit()) return;
+  const p = P();
+  let n = 0;
+  for (const f of S.floors) {
+    if (!f.contour?.data) continue;
+    const c = f.contour;
+    const pts = c.refs?.length ? [[c.refs.reduce((a, r) => a + r.pt[0], 0) / c.refs.length, c.refs.reduce((a, r) => a + r.pt[1], 0) / c.refs.length]] : [[f.w / 2, f.h / 2]];
+    const code = nextCode(p, S.tests, typePrefix(p, CT_TEST));
+    const v = { data: c.data, refs: c.refs || [], fit: c.fit, opacity: c.opacity, at: Date.now() };
+    v.sum = ctSummary(v);
+    const st = { id: uid(), projectId: p.id, floorId: f.id, layer: 'test', shape: 'point', pts, code, codes: { [CT_TEST]: code }, role: '', element: 'พื้น', place: '',
+      tests: { [CT_TEST]: v }, photoIds: [], createdAt: Date.now(), createdBy: localStorage.getItem('dm_user') || '' };
+    await db.put('defects', st); S.tests.push(st);
+    delete f.contour; await db.put('floors', f);
+    n++;
+  }
+  if (n) { await touch(p); toast(`ย้ายข้อมูล Contour เดิม ${n} ชั้น เป็นหมุดพื้นที่สำรวจระดับ (โหมดทดสอบ) แล้ว`, 'ok', 5000); }
+}
 // pick 2–3 survey points on the plan → survey coordinates ↔ plan pixels (least squares, with residuals)
 async function contourRefsDialog(f0) {
-  const f = S.floors.find(x => x.id === f0.id) || f0;
+  if (!f0.station && !f0.legacy && !f0.contour?.data) { // called with a floor: pick its survey pin
+    const list = sourcesOf(f0);
+    if (!list.length) { toast('ชั้นนี้ยังไม่มีหมุดพื้นที่สำรวจระดับที่มีข้อมูล — ปักหมุด Contour ในโหมดทดสอบแล้วกรอกข้อมูลก่อน', 'error', 5000); return; }
+    f0 = list[0];
+  }
+  const f = freshSource(f0);
   const c = f.contour;
-  if (!c?.data) { toast('ชั้นนี้ยังไม่มีข้อมูลสำรวจระดับ — เปิด “ระดับพื้น (Contour)” เพื่อกรอกข้อมูลก่อน', 'error', 4500); return; }
+  if (!c?.data) { toast('ยังไม่มีข้อมูลสำรวจระดับ — กด “กรอก / แก้ข้อมูลสำรวจระดับ” ก่อน', 'error', 4500); return; }
   const Sv = computeSurvey(fixData(JSON.parse(JSON.stringify(c.data))));
   const ids = [...Sv.coords.keys()];
   if (ids.length < 2) { toast('ต้องมีจุดสำรวจที่มีพิกัดอย่างน้อย 2 จุด', 'error'); return; }
@@ -866,11 +971,9 @@ async function contourRefsDialog(f0) {
       if (pr.length === 1) { toast('ปักอย่างน้อย 2 จุด หรือกด “ล้างตำแหน่งที่ปัก”', 'error'); return false; }
       if (pr.length >= 2 && !F) { toast('จุดที่ปักซ้อนกันหรืออยู่แนวเดียวกัน — เลือกจุดที่อยู่ห่างกัน', 'error'); return false; }
       if (new Set(pr.map(p => p.id)).size !== pr.length) { toast('เลือกจุดสำรวจซ้ำกัน', 'error'); return false; }
-      const cur = S.floors.find(x => x.id === f.id) || f;
-      cur.contour = { ...(cur.contour || {}), refs: refs.filter(r => r.id && r.pt).map(r => ({ id: r.id, pt: r.pt.map(v => Math.round(v * 10) / 10) })), fit: mode };
-      await db.put('floors', cur); await touch(P());
+      await saveContour(f, { refs: refs.filter(r => r.id && r.pt).map(r => ({ id: r.id, pt: r.pt.map(v => Math.round(v * 10) / 10) })), fit: mode });
       if (pr.length >= 2) setShowOnPlan(true);
-      renderTools(); renderContour(); renderPins();
+      renderTools(); renderContour(); renderPins(); if (f.station && S.selectedId === f.station.id) renderRight(true);
       toast(pr.length >= 2 ? 'บันทึกจุดอ้างอิงแล้ว — แสดง Contour บนแปลน' : 'ล้างจุดอ้างอิงแล้ว', 'ok', 3500);
       return true;
     } },
@@ -1014,7 +1117,8 @@ function renderList() {
   const box = $('#dlist');
   const all = scopeItems();
   const wide = listScope() === 'all';
-  $('#lcount').textContent = `${all.length} จุด${wide ? ` • ${new Set(all.map(d => d.floorId)).size} ชั้น` : ''}`;
+  const dups = dupNumbers(S.defects.map(d => d.no));
+  $('#lcount').innerHTML = esc(`${all.length} จุด${wide ? ` • ${new Set(all.map(d => d.floorId)).size} ชั้น` : ''}`) + (dups.size ? ` <span class="dupnote" title="${esc([...dups].join(', '))}">• เลขซ้ำ ${dups.size}</span>` : '');
   const q = S.filter.trim().toLowerCase();
   const list = all.filter(d => !q || `${d.no} ${defectTitle(P(), d)} ${wide ? floorName(d.floorId) : ''}`.toLowerCase().includes(q))
     .sort((a, b) => naturalCmp(a.no, b.no));
@@ -1032,7 +1136,7 @@ function renderList() {
     const elf = fieldByRole(tpl, 'element'), sf = fieldByRole(tpl, 'severity');
     const meta = [wide ? floorName(d.floorId) : '', isOverhead(d) ? '⬆ เหนือศีรษะ' : '', elf && d.data?.[elf.key], sf && d.data?.[sf.key], d.photoIds?.length ? `📷 ${d.photoIds.length}` : ''].filter(Boolean).join(' • ');
     const it = h(`<div class="ditem ${d.id === S.selectedId ? 'on' : ''}">
-      <span class="badge ${d.shape !== 'point' ? 'area' : ''}" style="background:${col};color:${textOn(col)}">${esc(d.no)}</span>
+      <span class="badge ${d.shape !== 'point' ? 'area' : ''} ${dups.has(normNo(d.no)) ? 'dup' : ''}" style="background:${col};color:${textOn(col)}" ${dups.has(normNo(d.no)) ? 'title="เลขซ้ำกับจุดอื่น"' : ''}>${esc(d.no)}</span>
       <div class="txt"><div class="t1">${esc(defectTitle(P(), d))}</div><div class="t2">${esc(meta || TYPE_LABELS[d.type])}</div></div></div>`);
     it.onclick = () => openItem(d);
     box.appendChild(it);
@@ -1047,7 +1151,8 @@ function renderTestList() {
   const box = $('#dlist');
   const all = scopeItems();
   const wide = listScope() === 'all';
-  $('#lcount').textContent = `${all.length} จุด${wide ? ` • ${new Set(all.map(d => d.floorId)).size} ชั้น` : ''}`;
+  const tdups = dupNumbers(S.tests.flatMap(st => Object.values(st.codes || {})));
+  $('#lcount').innerHTML = esc(`${all.length} จุด${wide ? ` • ${new Set(all.map(d => d.floorId)).size} ชั้น` : ''}`) + (tdups.size ? ` <span class="dupnote" title="${esc([...tdups].join(', '))}">• รหัสซ้ำ ${tdups.size}</span>` : '');
   const q = S.filter.trim().toLowerCase();
   const list = all.filter(d => !q || `${stationLabel(d)} ${Object.keys(d.tests || {}).map(id => typeDef(P(), id)?.short).join(' ')} ${d.element || ''} ${d.place || ''} ${wide ? floorName(d.floorId) : ''}`.toLowerCase().includes(q))
     .sort((a, b) => naturalCmp(a.code, b.code));
@@ -1067,7 +1172,7 @@ function renderTestList() {
     const meta = [wide ? floorName(d.floorId) : '', isOverhead(d) ? '⬆ เหนือศีรษะ' : '', d.element, d.place, d.role === 'baseline' ? 'จุดอ้างอิง' : d.role === 'targeted' ? 'จุดเจาะจง' : ''].filter(Boolean).join(' • ');
     const it = h(`<div class="ditem ${d.id === S.selectedId ? 'on' : ''}">
       <span class="badge tbadge" style="background:${levelColor(lv)};color:${lv === 'none' ? 'var(--ink)' : '#fff'}">◆</span>
-      <div class="txt"><div class="t1">${esc(stationLabel(d))}${meta ? ` <span class="t2" style="font-weight:400">${esc(meta)}</span>` : ''}</div><div class="tchips">${stationChips(P(), d)}</div></div></div>`);
+      <div class="txt"><div class="t1">${esc(stationLabel(d))}${Object.values(d.codes || {}).some(c => tdups.has(normNo(c))) ? ' <span class="dupnote">รหัสซ้ำ</span>' : ''}${meta ? ` <span class="t2" style="font-weight:400">${esc(meta)}</span>` : ''}</div><div class="tchips">${stationChips(P(), d)}</div></div></div>`);
     it.onclick = () => openItem(d);
     box.appendChild(it);
   }
@@ -1192,7 +1297,7 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 function setupCanvas() {
   const c = $('#canvas');
   c.className = 'ws-canvas tool-' + S.tool;
-  c.innerHTML = `<svg id="svg"><g id="world"><image id="plan" preserveAspectRatio="none"></image><g id="ctl" style="pointer-events:none"><image id="ctFill" preserveAspectRatio="none"></image><g id="ctLines"></g><g id="ctTop"></g></g><g id="pins"></g><g id="draft"></g></g></svg>
+  c.innerHTML = `<svg id="svg"><g id="world"><image id="plan" preserveAspectRatio="none"></image><g id="ctl" style="pointer-events:none"><g id="ctFills"></g><g id="ctLines"></g><g id="ctTop"></g></g><g id="pins"></g><g id="draft"></g></g></svg>
     <div class="canvas-hint" id="cHint" style="display:none"></div><div class="scale-tag" id="scaleTag" style="display:none"></div><div class="ct-tag" id="ctTag" style="display:none"></div>
     <div class="canvas-empty" id="cEmpty" style="display:none"><div class="box"><h3>เริ่มจากนำเข้าแปลนพื้น</h3>
       <p class="muted">รองรับไฟล์รูป (JPG, PNG) และ PDF หลายหน้า — แต่ละหน้า/ไฟล์จะกลายเป็น 1 ชั้น</p>
@@ -1660,6 +1765,7 @@ async function createTest(pts) {
   const d = { id: uid(), projectId: p.id, floorId: S.floorId, layer: 'test', shape: 'point', pts,
     code: codes[ids[0]], codes, role: '', element: '', place: '', tests, photoIds: [], createdAt: Date.now(), createdBy };
   if (S.overhead) d.pos = 'above';
+  if (S.ctPrevSet && ids.includes(CT_TEST)) { settingsOf(p).lastSet = S.ctPrevSet; S.ctPrevSet = null; }
   await db.put('defects', d);
   S.tests.push(d);
   await touch(p);
@@ -1820,6 +1926,7 @@ function renderRight(keepScroll = false) {
       onClose: () => select(null),
       onCodeChange: () => { renderList(); renderPins(); updateHint(); },
       onPhotos: () => { renderPhotos(d); renderList(); renderPins(); },
+      onContour: (st, id, mode) => { const f = S.floors.find(x => x.id === st.floorId); if (!f) return; const src = pinSource(f, st, st.codes?.[id] || st.code); if (mode === 'refs') contourRefsDialog(src); else openContour(src); },
     });
     mountPosSeg(box, d, $('#roleSeg', box)?.closest('.fld'));
     const delBtn = $('#rDel', box);
@@ -1840,8 +1947,8 @@ function renderRight(keepScroll = false) {
   const el = h(`<div style="display:contents">
     <div class="rhead"><h4>รายละเอียดความเสียหาย</h4><button class="icon-btn" id="rClose" title="ปิด (Esc)">✕</button></div>
     <div class="rbody">
-      <div class="fld" id="noWrap"><span>ลำดับที่ ${auto ? '(รันอัตโนมัติ)' : ''}</span>
-        <div class="num-input"><input type="text" id="fNo" value="${esc(d.no)}" ${auto ? 'readonly' : ''}>
+      <div class="fld" id="noWrap"><span>ลำดับที่ ${auto ? '(รันอัตโนมัติ — แก้เลขได้)' : ''}</span>
+        <div class="num-input"><input type="text" id="fNo" value="${esc(d.no)}" ${canEdit() ? '' : 'readonly'}>
         <span class="hint">${esc(shapeTxt)} • ${esc(floor?.name || '')}</span></div>
         <span class="err" id="noErr"></span></div>
       ${area != null ? `<div class="area-line">พื้นที่จากแปลน ≈ <b>${area.toFixed(2)} ตร.ม.</b>${dims ? ` (${dims[0].toFixed(2)} × ${dims[1].toFixed(2)} ม.)` : ''}
@@ -1888,16 +1995,18 @@ function renderRight(keepScroll = false) {
 
   // number
   const noIn = $('#fNo');
-  if (!auto) {
+  // duplicates are allowed (e.g. a replacement pin takes the number of a deleted one) — warned, not blocked
+  const noWarn = () => { const dup = isDuplicateNo(S.defects, d.no, d.id); $('#noErr').textContent = dup ? `เลข “${d.no}” ซ้ำกับจุดอื่น — บันทึกได้ แก้ภายหลังได้` : ''; $('#noErr').classList.toggle('warn', dup); };
+  if (canEdit()) {
     noIn.oninput = () => {
       const v = noIn.value.trim();
-      const err = !v ? 'กรุณาใส่เลขลำดับ' : isDuplicateNo(S.defects, v, d.id) ? `เลข “${v}” ซ้ำกับจุดอื่นแล้ว` : '';
-      $('#noErr').textContent = err;
-      $('#noWrap').classList.toggle('invalid', !!err);
-      if (!err) { d.no = v; saveSel(d); renderList(); renderPins(); updateHint(); }
+      if (!v) { $('#noErr').textContent = 'กรุณาใส่เลขลำดับ'; $('#noErr').classList.remove('warn'); $('#noWrap').classList.add('invalid'); return; }
+      $('#noWrap').classList.remove('invalid');
+      d.no = v; saveSel(d); renderList(); renderPins(); updateHint(); noWarn();
     };
-    noIn.onblur = () => { if ($('#noErr').textContent) { noIn.value = d.no; $('#noErr').textContent = ''; $('#noWrap').classList.remove('invalid'); } };
+    noIn.onblur = () => { if (!noIn.value.trim()) { noIn.value = d.no; $('#noWrap').classList.remove('invalid'); noWarn(); } };
   }
+  noWarn();
 
   if (canOverhead(d)) mountPosSeg(box, d, $('[data-type]', box)?.closest('.fld'));
   renderFields($('#fields'), d, tpl);
