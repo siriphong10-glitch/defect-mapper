@@ -192,6 +192,9 @@ function renderShell() {
       html: `<span class="fmt-ic" style="background:#0f766e">T</span><span class="fmt-txt">ผลทดสอบ (Word / CSV / Excel)<small>ตารางผลแยกตามชนิดการทดสอบ พร้อมเกณฑ์</small></span>`,
       fn: () => openExport('tests'),
     }, {
+      html: `<span class="fmt-ic" style="background:#2e368e">✎</span><span class="fmt-txt">แบบฟอร์มจดข้อมูลหน้างาน (พิมพ์ / PDF)<small>Rebound · UPV · Hardness · ระดับ · Total Station · Contour</small></span>`,
+      fn: async () => { const { fieldFormsDialog } = await import('./fieldforms.js'); fieldFormsDialog({ project: P(), floors: S.floors, tests: S.tests }, S.floorId); },
+    }, {
       html: `<span class="fmt-ic" style="background:#7c3aed">▦</span><span class="fmt-txt">ภาพ Dashboard (.png)<small>ภาพรวมโครงการ 1 หน้า สำหรับนำเสนอ</small></span>`,
       fn: () => openExport('dashboard'),
     }]);
