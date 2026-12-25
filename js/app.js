@@ -1,5 +1,5 @@
 import { db, blobUrl, forgetUrl, requestPersistence } from './db.js';
-import { $, $$, esc, h, modal, confirmBox, toast, pickFiles, compressImage, fmtDate } from './utils.js';
+import { $, $$, esc, h, modal, confirmBox, toast, pickFiles, compressImage, fmtDate, verText } from './utils.js';
 import { newProject, touch } from './project.js';
 import { TYPE_LABELS } from './templates.js';
 import * as sync from './sync.js';
@@ -26,6 +26,7 @@ const PIN_LOGO = `<svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 2
 
 // ---------------- router ----------------
 async function route() {
+  document.querySelectorAll('.dropdown').forEach(x => x.remove()); // drop menus left open on the previous page
   if (handleEditHash()) { renderHome(); return; }
   const m = location.hash.match(/^#\/p\/([\w-]+)/);
   if (m) {
@@ -42,6 +43,8 @@ try { if ((JSON.parse(localStorage.getItem('tscm-outbox') || '[]')).length) impo
 
 // ---------------- home ----------------
 let lastPull = 0, remoteCounts = {}, homeTimer = null;
+const homeView = () => localStorage.getItem('dm_home_view') || 'table';
+{ const cr = document.querySelector('.credit'); if (cr) cr.innerHTML = `Performax Structural Team<span class="cv-ver">${esc(verText())}</span>`; }
 async function renderHome(fromPull = false) {
   document.title = 'Inspect Recorder — โครงการทั้งหมด';
   const editable = sync.canEdit();
@@ -57,7 +60,7 @@ async function renderHome(fromPull = false) {
   app.innerHTML = '';
   const page = h(`<div>
     <div class="home-top"><div class="inner">
-      <div class="brand"><div class="logo">${PIN_LOGO}</div><div><h1>Inspect Recorder</h1><p>บันทึกความเสียหายและผลทดสอบบนแบบแปลน</p></div></div>
+      <div class="brand"><span class="px-logo"><img src="img/performax-logo-white.png" alt="Performax Building Service"></span><span class="brand-sep"></span><div><h1>Inspect Recorder</h1><p>บันทึกความเสียหายและผลทดสอบบนแบบแปลน</p></div></div>
       <div class="spacer"></div>
       <span data-sync></span>
       ${sync.REMOTE ? `<button class="btn" id="btnAuth">${editable ? '🔓 ออกจากโหมดแก้ไข' : '🔒 เข้าโหมดแก้ไข'}</button>` : ''}
@@ -67,12 +70,15 @@ async function renderHome(fromPull = false) {
     </div></div>
     <div class="home-body">
       <div class="home-tools">
+        <h2 class="home-h">โครงการ <span class="num muted">${projects.length}</span></h2>
         <input class="inp" id="q" type="text" placeholder="ค้นหาชื่อ / รหัสโครงการ / ลูกค้า" value="${esc(q0)}">
+        <span class="seg home-view" id="homeView"><button data-v="table" class="${homeView() === 'table' ? 'on' : ''}">ตาราง</button><button data-v="cards" class="${homeView() === 'cards' ? 'on' : ''}">การ์ด</button></span>
         <span class="muted" style="margin-left:auto;font-size:13px">${sync.REMOTE
           ? 'ข้อมูลเก็บไว้ที่ Google Drive ส่วนกลาง — ทุกคนที่มีลิงก์ดูได้ แก้ไขได้เมื่อใส่รหัส'
           : 'ข้อมูลทั้งหมดเก็บอยู่ในเบราว์เซอร์นี้ — ควรส่งออก “แพ็กข้อมูลโครงการ” เป็นระยะเพื่อสำรอง'}</span>
       </div>
       <div class="cards" id="cards"></div>
+      <p class="app-ver">Inspect Recorder ${esc(verText())}</p>
     </div></div>`);
   app.appendChild(page);
   sync.renderStatus();
@@ -82,8 +88,42 @@ async function renderHome(fromPull = false) {
   if ($('#btnAuth')) $('#btnAuth').onclick = () => (editable ? (sync.logout(), renderHome()) : editLogin(() => renderHome()));
 
   const cards = $('#cards');
+  $$('#homeView [data-v]').forEach(b => b.onclick = () => { try { localStorage.setItem('dm_home_view', b.dataset.v); } catch { /* */ } $$('#homeView button').forEach(x => x.classList.toggle('on', x === b)); draw($('#q').value); });
+  const menuFor = (p, localOnly) => {
+    const items = [];
+        if (editable && localOnly) items.push({ label: '☁ อัปโหลดขึ้นระบบกลาง (ให้คนอื่นเห็น)', fn: async () => { await sync.uploadProject(p.id); toast('กำลังอัปโหลด — ดูสถานะที่มุมขวาบน', 'ok', 3500); } });
+        if (editable) items.push({ label: '✎ แก้ไขข้อมูลโครงการ', fn: () => projectDialog(p) });
+        items.push({ label: '⤓ ส่งออก (Word / PDF / Excel / รูป / แพ็กข้อมูล)…', fn: async () => { const { exportDialog } = await import('./export.js'); exportDialog(p.id); } });
+        items.unshift({ label: '📊 เปิดหน้าภาพรวมโครงการ', fn: () => { try { localStorage.setItem('dm_mode_' + p.id, 'overview'); } catch { /* */ } location.hash = `#/p/${p.id}`; } });
+        items.push({ label: '⤓ ส่งออกผลทดสอบ (Word / CSV / Excel)…', fn: async () => { const { exportTestsDialog } = await import('./test-export.js'); exportTestsDialog(p.id); } });
+        if (editable) items.push('-', { label: '🗑 ลบโครงการ', danger: true, fn: async () => {
+          const msg = sync.REMOTE && !localOnly ? `ลบโครงการ “${p.name}” พร้อมแปลนและรูปทั้งหมด ออกจากระบบกลาง? ทุกคนจะมองไม่เห็นโครงการนี้อีก และย้อนกลับไม่ได้` : `ลบโครงการ “${p.name}” พร้อมแปลนและรูปทั้งหมด? การลบไม่สามารถย้อนกลับได้`;
+          if (await confirmBox(msg, { ok: 'ลบโครงการ', danger: true })) {
+            await db.deleteProject(p.id, { local: localOnly }); toast('ลบโครงการแล้ว'); renderHome();
+          }
+        } });
+    return items;
+  };
+  const drawTable = (q) => {
+    const ql = q.trim().toLowerCase();
+    const list = projects.filter(p => !ql || [p.name, p.code, p.client, p.location].join(' ').toLowerCase().includes(ql));
+    const tb = h(`<div class="ptable-wrap"><table class="ptable"><thead><tr><th>โครงการ</th><th>ผู้ว่าจ้าง</th><th class="r">ชั้น/แปลน</th><th class="r">จุด</th><th>แก้ไขล่าสุด</th><th><span class="sr">ตัวเลือก</span></th></tr></thead><tbody></tbody></table></div>`);
+    const body = $('tbody', tb);
+    for (const p of list) {
+      const localOnly = sync.REMOTE && !sync.isKnown(p.id);
+      const tr = h(`<tr style="--accent:${esc(p.accent)}"><td class="pt-name"><a href="#/p/${esc(p.id)}">${esc(p.name)}</a><small>${[p.code, p.location].filter(Boolean).map(esc).join(' · ')}${localOnly ? ' <span class="local-tag">เฉพาะเครื่องนี้</span>' : ''}</small></td>
+        <td>${esc(p.client || '')}</td><td class="r num">${cntF[p.id] || 0}</td><td class="r num">${cntD[p.id] || 0}</td><td class="num muted">${fmtDate(p.updatedAt)}</td>
+        <td class="r"><button class="icon-btn menu-btn" title="ตัวเลือก" aria-label="ตัวเลือกของ ${esc(p.name)}">⋯</button></td></tr>`);
+      tr.onclick = (e) => { if (!e.target.closest('.menu-btn, a')) location.hash = `#/p/${p.id}`; };
+      $('.menu-btn', tr).onclick = (e) => { e.stopPropagation(); dropdown(e.currentTarget, menuFor(p, localOnly)); };
+      body.appendChild(tr);
+    }
+    cards.appendChild(tb);
+  };
   const draw = (q = '') => {
     cards.innerHTML = '';
+    cards.classList.toggle('as-table', homeView() === 'table');
+    if (homeView() === 'table' && projects.length) { drawTable(q); return; }
     if (editable) {
       const nc = h(`<div class="pcard new"><div class="plus">＋</div><div>สร้างโครงการใหม่</div></div>`);
       nc.onclick = () => projectDialog();
@@ -106,22 +146,7 @@ async function renderHome(fromPull = false) {
         </div></div>`);
       if (p.coverBlobId) blobUrl(p.coverBlobId).then(u => { if (u) $('.cover', c).style.backgroundImage = `url('${u}')`; });
       c.onclick = (e) => { if (!e.target.closest('.menu-btn')) location.hash = `#/p/${p.id}`; };
-      $('.menu-btn', c).onclick = (e) => {
-        e.stopPropagation();
-        const items = [];
-        if (editable && localOnly) items.push({ label: '☁ อัปโหลดขึ้นระบบกลาง (ให้คนอื่นเห็น)', fn: async () => { await sync.uploadProject(p.id); toast('กำลังอัปโหลด — ดูสถานะที่มุมขวาบน', 'ok', 3500); } });
-        if (editable) items.push({ label: '✎ แก้ไขข้อมูลโครงการ', fn: () => projectDialog(p) });
-        items.push({ label: '⤓ ส่งออก (Word / PDF / Excel / รูป / แพ็กข้อมูล)…', fn: async () => { const { exportDialog } = await import('./export.js'); exportDialog(p.id); } });
-        items.unshift({ label: '📊 เปิดหน้าภาพรวมโครงการ', fn: () => { try { localStorage.setItem('dm_mode_' + p.id, 'overview'); } catch { /* */ } location.hash = `#/p/${p.id}`; } });
-        items.push({ label: '⤓ ส่งออกผลทดสอบ (Word / CSV / Excel)…', fn: async () => { const { exportTestsDialog } = await import('./test-export.js'); exportTestsDialog(p.id); } });
-        if (editable) items.push('-', { label: '🗑 ลบโครงการ', danger: true, fn: async () => {
-          const msg = sync.REMOTE && !localOnly ? `ลบโครงการ “${p.name}” พร้อมแปลนและรูปทั้งหมด ออกจากระบบกลาง? ทุกคนจะมองไม่เห็นโครงการนี้อีก และย้อนกลับไม่ได้` : `ลบโครงการ “${p.name}” พร้อมแปลนและรูปทั้งหมด? การลบไม่สามารถย้อนกลับได้`;
-          if (await confirmBox(msg, { ok: 'ลบโครงการ', danger: true })) {
-            await db.deleteProject(p.id, { local: localOnly }); toast('ลบโครงการแล้ว'); renderHome();
-          }
-        } });
-        dropdown(e.currentTarget, items);
-      };
+      $('.menu-btn', c).onclick = (e) => { e.stopPropagation(); dropdown(e.currentTarget, menuFor(p, localOnly)); };
       cards.appendChild(c);
     }
     if (!projects.length) cards.appendChild(h(`<div class="empty">${sync.REMOTE && !fromPull ? 'กำลังโหลดโครงการจากระบบกลาง…' : editable ? 'ยังไม่มีโครงการ — เริ่มจากกด “สร้างโครงการใหม่”' : 'ยังไม่มีโครงการ'}</div>`));

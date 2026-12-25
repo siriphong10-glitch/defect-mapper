@@ -1,5 +1,5 @@
 import { db, uid, blobUrl, forgetUrl } from './db.js';
-import { $, $$, esc, h, modal, confirmBox, promptBox, toast, pickFiles, compressImage, debounce, naturalCmp,
+import { $, $$, esc, h, verText, modal, confirmBox, promptBox, toast, pickFiles, compressImage, debounce, naturalCmp,
   loadImage, polyArea, centroid } from './utils.js';
 import { loadBundle, touch, suggestNo, isDuplicateNo, renumberAll, compactNumbers, dupNumbers, normNo } from './project.js';
 import { TYPE_LABELS, fieldByRole, severityInfo, NO_SEVERITY_COLOR, textOn, defectTitle, groupKey, parseQty, fmtQty, repairQty, QTY_UNITS } from './templates.js';
@@ -127,16 +127,19 @@ export function defectColor(project, d) {
 function renderShell() {
   const p = P();
   S.root.innerHTML = '';
-  const el = h(`<div class="ws ${S.mode === 'overview' ? 'overview' : ''}" style="--accent:${esc(p.accent)}">
-    <div class="ws-top">
-      <button class="btn ghost back" id="back" title="กลับหน้ารวมโครงการ" aria-label="กลับหน้ารวมโครงการ"><span aria-hidden="true">←</span><span class="lbl">โครงการทั้งหมด</span></button>
-      <div class="title"><h2 id="pname"></h2><div class="sub" id="psub"></div></div>
-      <div class="mode-seg" id="modeSeg"><button data-mode="overview" class="${S.mode === 'overview' ? 'on' : ''}">ภาพรวม</button><button data-mode="defect" class="${S.mode === 'defect' ? 'on' : ''}">ความเสียหาย</button><button data-mode="test" class="${isTest() ? 'on' : ''}">ผลทดสอบ</button></div>
-      <span data-sync></span>
+  const el = h(`<div class="ws ${S.mode === 'overview' ? 'overview' : ''} ${winClasses()}" style="--accent:${esc(p.accent)}">
+    <div class="ws-top tb">
+      <button class="tb-cell tb-back" id="back" title="กลับหน้ารวมโครงการ"><span class="px-logo"><img class="px-full" src="img/performax-logo-white.png" alt="Performax"><img class="px-mark" src="img/performax-mark-white.png" alt="Performax"></span><span class="tb-app"><b>Inspect Recorder</b><small>← โครงการทั้งหมด</small></span></button>
+      <div class="tb-cell title"><small class="tb-lbl">โครงการ</small><h2 id="pname"></h2><div class="sub" id="psub"></div></div>
+      <div class="tb-cell tb-mode"><div class="mode-seg" id="modeSeg"><button data-mode="overview" class="${S.mode === 'overview' ? 'on' : ''}">ภาพรวม</button><button data-mode="defect" class="${S.mode === 'defect' ? 'on' : ''}">ความเสียหาย</button><button data-mode="test" class="${isTest() ? 'on' : ''}">ผลทดสอบ</button></div></div>
+      <div class="tb-cell tb-sync"><span data-sync></span></div>
+      <div class="tb-cell tb-acts">
       ${sync.REMOTE ? `<button class="btn ghost" id="btnAuth">${canEdit() ? '🔓 ออกโหมดแก้ไข' : '🔒 เข้าโหมดแก้ไข'}</button>` : ''}
       <button class="btn edit-only" id="btnTpl" title="${isTest() ? 'ตั้งค่าการทดสอบและเกณฑ์ประเมิน' : 'แก้ไขหัวข้อและตัวเลือกความเสียหาย'}"><span aria-hidden="true">⚙</span><span class="lbl">${isTest() ? 'การทดสอบและเกณฑ์' : 'หัวข้อความเสียหาย'}</span></button>
+      <button class="btn tb-win" id="btnWin" title="เลือกแถบที่แสดงบนหน้าจอ"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M3 9h6"/></svg><span>หน้าต่าง</span></button>
       <button class="icon-btn" id="btnMore" title="เพิ่มเติม">⋯</button>
       <span class="exp-split"><button class="btn primary" id="btnExport" title="ส่งออกรายงาน"><span aria-hidden="true">⤓</span><span class="lbl">ส่งออก</span></button><button class="btn primary" id="btnExportMenu" title="เลือกรูปแบบไฟล์">▾</button></span>
+      </div>
     </div>
     <div class="ws-floors">
       <button class="btn sm edit-only" id="btnImport" title="นำเข้ารูปแปลน (JPG/PNG) หรือ PDF ได้หลายไฟล์ในครั้งเดียว"><span aria-hidden="true">＋</span><span class="lbl">นำเข้าแปลนชั้น</span></button>
@@ -213,7 +216,10 @@ function renderShell() {
     { label: `👤 ชื่อผู้บันทึก: ${localStorage.getItem('dm_user') || '(ยังไม่ได้ตั้ง)'}`, fn: async () => { const n = await promptBox('ชื่อผู้บันทึก', localStorage.getItem('dm_user') || '', { label: 'ใช้แสดงในหน้าภาพรวมว่าใครบันทึกจุดไหน' }); if (n) { localStorage.setItem('dm_user', n); toast('บันทึกชื่อแล้ว', 'ok'); } } },
     { label: '⤓ ส่งออกแพ็กข้อมูล / สำรอง (.zip)', fn: async () => { const { exportPack } = await import('./export.js'); exportPack(P().id); } },
     { label: '📐 เตรียมข้อมูลกล้องไว้ใช้หน้างาน (ใช้ได้แม้ไม่มีสัญญาณ)', fn: async () => { toast('กำลังดึงโปรแกรมและข้อมูลกล้อง…'); try { const m = await import('./tscm.js'); await m.prepare(P()); } catch (e) { toast('เตรียมไม่สำเร็จ: ' + e.message, 'error', 5000); } } },
+    '-',
+    { html: `<span class="wm-ver">ℹ Inspect Recorder ${esc(verText())}</span>`, fn: () => false },
   ]);
+  $('#btnWin').onclick = (e) => windowMenu(e.currentTarget);
   $('#lfilter').oninput = (e) => { S.filter = e.target.value; renderList(); };
   if ($('#lRenum')) $('#lRenum').onclick = closeNumberGaps;
   $$('#lScope [data-scope]').forEach(b => b.onclick = () => {
@@ -268,8 +274,46 @@ async function whoAmI() {
 
 function toggleLeft() {
   const l = $('#left');
+  if (winState().list === 'off') { setWin({ list: 'on' }); l.classList.remove('collapsed'); try { localStorage.setItem('dm_left_collapsed', '0'); } catch { /* */ } return; }
   const c = l.classList.toggle('collapsed');
   try { localStorage.setItem('dm_left_collapsed', c ? '1' : '0'); } catch { /* */ }
+}
+
+// ---- "หน้าต่าง" menu: which bars are on screen. Kept per device.
+const WIN_DEF = { list: 'on', right: 'on', bar: true, floors: true, hint: true };
+function winState() { try { return { ...WIN_DEF, ...JSON.parse(localStorage.getItem('dm_win') || '{}') }; } catch { return { ...WIN_DEF }; } }
+const rightMini = () => localStorage.getItem('dm_right_mini') === '1';
+function winClasses(W = winState()) {
+  return [W.list === 'off' && 'win-nolist', W.right === 'off' && 'win-noright', !W.bar && 'win-nobar', !W.floors && 'win-nofloors', !W.hint && 'win-nohint', rightMini() && 'win-rmini'].filter(Boolean).join(' ');
+}
+function applyWin() {
+  const ws = $('.ws'); if (!ws) return;
+  ['win-nolist', 'win-noright', 'win-nobar', 'win-nofloors', 'win-nohint', 'win-rmini'].forEach(c => ws.classList.remove(c));
+  winClasses().split(' ').filter(Boolean).forEach(c => ws.classList.add(c));
+}
+function setWin(patch) { try { localStorage.setItem('dm_win', JSON.stringify({ ...winState(), ...patch })); } catch { /* */ } applyWin(); }
+function setRightMini(v) { try { localStorage.setItem('dm_right_mini', v ? '1' : '0'); } catch { /* */ } applyWin(); }
+function windowMenu(anchor) {
+  const W = winState(), L = $('#left');
+  const leftShown = W.list !== 'off' && !L?.classList.contains('collapsed');
+  const it = (on, label, key, fn) => ({ html: `<span class="wm-box ${on ? 'on' : ''}">${on ? '✓' : ''}</span><span class="wm-txt">${label}</span>${key ? `<kbd class="wm-key">${key}</kbd>` : ''}`, fn });
+  const preset = (w, leftCollapsed, rmini) => () => {
+    try { localStorage.setItem('dm_win', JSON.stringify({ ...WIN_DEF, ...w })); localStorage.setItem('dm_left_collapsed', leftCollapsed ? '1' : '0'); } catch { /* */ }
+    L?.classList.toggle('collapsed', leftCollapsed); setRightMini(rmini);
+  };
+  dropdown(anchor, [
+    { html: '<span class="wm-head">แถบที่แสดงบนหน้าจอ</span>', fn: () => false },
+    it(leftShown, 'รายการ<small>แผงซ้าย ย่อได้ด้วยปุ่ม ◀ ที่ขอบแผง</small>', '[', () => { if (leftShown) setWin({ list: 'off' }); else { setWin({ list: 'on' }); L?.classList.remove('collapsed'); try { localStorage.setItem('dm_left_collapsed', '0'); } catch { /* */ } } }),
+    it(W.right !== 'off' && !rightMini(), 'รายละเอียดรายการ<small>แผงขวา เปิดเองเมื่อเลือกรายการ ย่อได้ด้วยปุ่ม ▶</small>', ']', () => { if (W.right !== 'off' && !rightMini()) setWin({ right: 'off' }); else { setRightMini(false); setWin({ right: 'on' }); } }),
+    it(W.floors, 'แถบชั้น / แปลน<small>สลับชั้น และนำเข้าแปลน</small>', '', () => setWin({ floors: !W.floors })),
+    it(W.bar, 'แถบเครื่องมือด้านล่าง<small>เลือก ปักจุด พื้นที่ สเกล ตัวเลือกการปัก</small>', '', () => setWin({ bar: !W.bar })),
+    it(W.hint, 'คำแนะนำขั้นตอน<small>บอกว่าต้องคลิกอะไรต่อ และเลขถัดไป</small>', '', () => setWin({ hint: !W.hint })),
+    '-',
+    { html: '<span class="wm-head">ชุดหน้าจอสำเร็จรูป</span>', fn: () => false },
+    { label: '▣ ครบทุกแถบ', fn: preset({}, false, false) },
+    { label: '◱ เน้นแปลน — ย่อแผงซ้ายและขวา', fn: preset({ hint: false }, true, true) },
+    { label: '☰ ตรวจทาน — เปิดรายการและรายละเอียด ซ่อนแถบเครื่องมือ', fn: preset({ bar: false, hint: false }, false, false) },
+  ]);
 }
 
 function renderTitle() {
@@ -1703,6 +1747,7 @@ function onKey(e) {
   else if (k === 'l') { S.showLabels = !S.showLabels; renderTools(); renderPins(); }
   else if (k === 'g') toggleContour();
   else if (k === '[') toggleLeft();
+  else if (k === ']') { if (winState().right === 'off') { setRightMini(false); setWin({ right: 'on' }); } else setRightMini(!rightMini()); }
   else if (e.key === 'PageUp') { e.preventDefault(); stepFloor(-1); }
   else if (e.key === 'PageDown') { e.preventDefault(); stepFloor(1); }
   else if (k === 'f') fitView();
@@ -1913,6 +1958,16 @@ export function rectDims(floor, d) {
 const saveSel = debounce(async (d) => { if (!sync.canEdit()) return; await db.put('defects', d); touch(P()); }, 350);
 
 function renderRight(keepScroll = false) {
+  renderRightInner(keepScroll);
+  const box = $('#right'); if (!box || box.classList.contains('closed')) return;
+  const d = selected();
+  const tab = h(`<button class="rtab" title="แสดงรายละเอียด ( ] )">◀ รายละเอียด ${esc(d ? (d.layer === 'test' ? stationLabel(d) : d.no) : '')}</button>`);
+  tab.onclick = () => setRightMini(false);
+  const fold = h('<button class="rfold" title="ย่อแผงรายละเอียด ( ] )" aria-label="ย่อแผงรายละเอียด">▶</button>');
+  fold.onclick = () => setRightMini(true);
+  box.prepend(fold); box.prepend(tab);
+}
+function renderRightInner(keepScroll = false) {
   const box = $('#right');
   const d = selected();
   if (!d) { box.classList.add('closed'); box.innerHTML = ''; return; }

@@ -1,3 +1,4 @@
+import { VER, BUILT, BUILD } from './version.js';
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -192,4 +193,12 @@ export function centroid(pts) {
   }
   a *= 0.5;
   return [cx / (6 * a), cy / (6 * a)];
+}
+
+// "เวอร์ชัน 123 (abcd1234) อัปเดตล่าสุด 25 ธ.ค. 2569 09:40 น." — stamped by the deploy workflow
+export function verText(app = '') {
+  if (VER === 'dev') return `${app}รุ่นทดสอบในเครื่อง`;
+  const d = BUILT ? new Date(BUILT + ':00+07:00') : null;
+  const when = d && !isNaN(d) ? d.toLocaleString('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }) + ' น.' : '';
+  return `${app}เวอร์ชัน ${VER} (${BUILD})${when ? ` อัปเดตล่าสุด ${when}` : ''}`;
 }
