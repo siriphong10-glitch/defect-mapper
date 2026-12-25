@@ -129,21 +129,21 @@ function renderShell() {
   S.root.innerHTML = '';
   const el = h(`<div class="ws ${S.mode === 'overview' ? 'overview' : ''}" style="--accent:${esc(p.accent)}">
     <div class="ws-top">
-      <button class="btn ghost" id="back" title="กลับหน้ารวมโครงการ">← โครงการทั้งหมด</button>
+      <button class="btn ghost back" id="back" title="กลับหน้ารวมโครงการ" aria-label="กลับหน้ารวมโครงการ"><span aria-hidden="true">←</span><span class="lbl">โครงการทั้งหมด</span></button>
       <div class="title"><h2 id="pname"></h2><div class="sub" id="psub"></div></div>
       <div class="mode-seg" id="modeSeg"><button data-mode="overview" class="${S.mode === 'overview' ? 'on' : ''}">ภาพรวม</button><button data-mode="defect" class="${S.mode === 'defect' ? 'on' : ''}">ความเสียหาย</button><button data-mode="test" class="${isTest() ? 'on' : ''}">ผลทดสอบ</button></div>
       <span data-sync></span>
       ${sync.REMOTE ? `<button class="btn ghost" id="btnAuth">${canEdit() ? '🔓 ออกโหมดแก้ไข' : '🔒 เข้าโหมดแก้ไข'}</button>` : ''}
-      <button class="btn edit-only" id="btnTpl" title="${isTest() ? 'ตั้งค่าการทดสอบและเกณฑ์ประเมิน' : 'แก้ไขหัวข้อและตัวเลือกความเสียหาย'}">${isTest() ? '⚙ การทดสอบและเกณฑ์' : '⚙ หัวข้อความเสียหาย'}</button>
+      <button class="btn edit-only" id="btnTpl" title="${isTest() ? 'ตั้งค่าการทดสอบและเกณฑ์ประเมิน' : 'แก้ไขหัวข้อและตัวเลือกความเสียหาย'}"><span aria-hidden="true">⚙</span><span class="lbl">${isTest() ? 'การทดสอบและเกณฑ์' : 'หัวข้อความเสียหาย'}</span></button>
       <button class="icon-btn" id="btnMore" title="เพิ่มเติม">⋯</button>
-      <span class="exp-split"><button class="btn primary" id="btnExport" title="ส่งออกรายงาน">⤓ ส่งออก</button><button class="btn primary" id="btnExportMenu" title="เลือกรูปแบบไฟล์">▾</button></span>
+      <span class="exp-split"><button class="btn primary" id="btnExport" title="ส่งออกรายงาน"><span aria-hidden="true">⤓</span><span class="lbl">ส่งออก</span></button><button class="btn primary" id="btnExportMenu" title="เลือกรูปแบบไฟล์">▾</button></span>
     </div>
     <div class="ws-floors">
-      <button class="btn sm edit-only" id="btnImport" title="นำเข้ารูปแปลน (JPG/PNG) หรือ PDF ได้หลายไฟล์ในครั้งเดียว">＋ นำเข้าแปลนชั้น</button>
+      <button class="btn sm edit-only" id="btnImport" title="นำเข้ารูปแปลน (JPG/PNG) หรือ PDF ได้หลายไฟล์ในครั้งเดียว"><span aria-hidden="true">＋</span><span class="lbl">นำเข้าแปลนชั้น</span></button>
       <div class="floor-nav" id="ftabs"></div>
     </div>
     <div class="ws-main">
-      <aside class="ws-left ${localStorage.getItem('dm_left_collapsed') === '1' ? 'collapsed' : ''}" id="left">
+      <aside class="ws-left ${(localStorage.getItem('dm_left_collapsed') === '1' || isPhone()) ? 'collapsed' : ''}" id="left">
         <button class="ltoggle" id="lToggle" title="ซ่อน/แสดงรายการความเสียหาย ( [ )"></button>
         <div class="lhead"><h4><span class="seg lscope" id="lScope"><button type="button" data-scope="floor" class="${listScope() === 'floor' ? 'on' : ''}">ชั้นนี้</button><button type="button" data-scope="all" class="${listScope() === 'all' ? 'on' : ''}">ทั้งโครงการ</button></span><span class="muted" id="lcount"></span><button type="button" class="btn sm ghost edit-only lrenum" id="lRenum" title="ปิดช่องเลขที่หายไปหลังลบจุด โดยคงลำดับเดิม เช่น ลบจุด 21 แล้ว 22 → 21">⇅ รันเลขใหม่</button></h4>
           <div class="lrow"><input class="inp" id="lfilter" type="text" placeholder="${isTest() ? 'ค้นหารหัส / ชนิดการทดสอบ' : 'ค้นหาเลข / หัวข้อ'}">
@@ -729,7 +729,7 @@ function contourTool() {
   const f = curFloor();
   if (!f || (!canEdit() && !sourcesOf(f).length)) return '';
   const ready = contourReady(f);
-  return `<span class="ct-split"><button class="tool ${showOnPlan() && ready ? 'on' : ''}" id="tCt" title="แสดง/ซ่อนเส้นชั้นความสูง (Contour) บนแปลน${ready ? '' : ' — ยังไม่พร้อม'}">${ICON.contour}<span>Contour${ready ? '' : ' ○'}</span><kbd>G</kbd></button><button class="tool ct-more" id="tCtMenu" title="ตัวเลือก Contour">▾</button></span>`;
+  return `<span class="ct-split"><button class="tool tog ${showOnPlan() && ready ? 'on' : ''}" id="tCt" title="แสดง/ซ่อนเส้นชั้นความสูง (Contour) บนแปลน${ready ? '' : ' — ยังไม่พร้อม'}">${ICON.contour}<span>Contour${ready ? '' : ' ○'}</span><kbd>G</kbd></button><button class="tool ct-more" id="tCtMenu" title="ตัวเลือก Contour">▾</button></span>`;
 }
 function bindContourTool(bar) {
   const t = $('#tCt', bar); if (!t) return;
@@ -1108,6 +1108,7 @@ function groupList(list, keyOf, labelOf, orderOf = () => 0) {
   return [...m.values()].sort((a, b) => a.ord - b.ord || naturalCmp(a.items[0].no ?? a.items[0].code, b.items[0].no ?? b.items[0].code));
 }
 async function openItem(d) {
+  if (isPhone()) $('#left')?.classList.add('collapsed');
   if (d.floorId !== S.floorId) await selectFloor(d.floorId);
   select(d.id); centerOn(d);
 }
@@ -1191,23 +1192,19 @@ function renderTools() {
   const tool = (id, label, key) => `<button class="tool ${S.tool === id ? 'on' : ''}" data-tool="${id}" title="${esc(TOOL_HINT[id])}">${ICON[id]}<span>${label}</span><kbd>${key}</kbd></button>`;
   if (!canEdit()) {
     bar.innerHTML = `${tool('select', 'เลื่อน/ดู', 'V')}
-      <button class="tool ${S.showLabels ? 'on' : ''}" id="tLabels" title="แสดง/ซ่อนเลขบนแปลน">${ICON.label}<span>แสดงเลข</span><kbd>L</kbd></button>
+      <button class="tool tog ${S.showLabels ? 'on' : ''}" id="tLabels" title="แสดง/ซ่อนเลขบนแปลน">${ICON.label}<span>แสดงเลข</span><kbd>L</kbd></button>
       ${contourTool()}
-      <span class="tsep"></span>
-      <button class="icon-btn" id="zOut" title="ซูมออก (−)">－</button><span class="zoom-val" id="zVal">100%</span><button class="icon-btn" id="zIn" title="ซูมเข้า (+)">＋</button>
-      <button class="btn sm ghost" id="zFit" title="พอดีหน้าจอ (F)">พอดีจอ</button>
       <span class="hint" style="margin-left:10px">โหมดดูอย่างเดียว — กด “🔒 เข้าโหมดแก้ไข” ด้านบนเพื่อแก้ไข</span>`;
     $('[data-tool]', bar).onclick = () => setTool('select');
     $('#tLabels').onclick = () => { S.showLabels = !S.showLabels; renderTools(); renderPins(); };
     bindContourTool(bar);
-    $('#zIn').onclick = () => zoomAt(1.25); $('#zOut').onclick = () => zoomAt(0.8); $('#zFit').onclick = fitView;
     updateZoomLabel();
     return;
   }
   const common = `
-    <button class="tool ${S.overhead ? 'on' : ''}" id="tOver" title="เมื่อเปิด จุดใหม่จะเป็นตำแหน่งเหนือศีรษะ (ท้องพื้น/ท้องคานของชั้นถัดไป) — ใช้กับความเสียหายโครงสร้างและจุดทดสอบ">${ICON.up}<span>เหนือศีรษะ</span><kbd>U</kbd></button>
-    <button class="tool ${S.confirm ? 'on' : ''}" id="tConfirm" title="ให้กดยืนยันก่อนปักทุกครั้ง (กันกดผิด)">${ICON.check}<span>ยืนยันก่อนปัก</span><kbd>K</kbd></button>
-    <button class="tool ${S.showOther ? 'on' : ''}" id="tOther" title="แสดงจุดของอีกชั้นข้อมูลแบบจาง ๆ">${ICON.layers}<span>${isTest() ? 'แสดงความเสียหาย' : 'แสดงจุดทดสอบ'}</span><kbd>O</kbd></button>
+    <button class="tool tog ${S.overhead ? 'on' : ''}" id="tOver" title="เมื่อเปิด จุดใหม่จะเป็นตำแหน่งเหนือศีรษะ (ท้องพื้น/ท้องคานของชั้นถัดไป) — ใช้กับความเสียหายโครงสร้างและจุดทดสอบ">${ICON.up}<span>เหนือศีรษะ</span><kbd>U</kbd></button>
+    <button class="tool tog ${S.confirm ? 'on' : ''}" id="tConfirm" title="ให้กดยืนยันก่อนปักทุกครั้ง (กันกดผิด)">${ICON.check}<span>ยืนยันก่อนปัก</span><kbd>K</kbd></button>
+    <button class="tool tog ${S.showOther ? 'on' : ''}" id="tOther" title="แสดงจุดของอีกชั้นข้อมูลแบบจาง ๆ">${ICON.layers}<span>${isTest() ? 'แสดงความเสียหาย' : 'แสดงจุดทดสอบ'}</span><kbd>O</kbd></button>
     ${contourTool()}`;
   if (isTest()) {
     const set = (settingsOf(P()).lastSet || []).map(id => typeDef(P(), id)?.short).filter(Boolean);
@@ -1218,10 +1215,7 @@ function renderTools() {
       <button class="tool tset-btn" id="tSet" title="เลือกชนิดการทดสอบของจุดที่จะปัก">${ICON.flask}<span class="tset-lbl">${esc(set.join(' + ') || 'เลือกชนิด')} ▾</span><kbd>T</kbd></button>
       <span class="tsep"></span>${common}
       ${tool('scale', 'ตั้งสเกล', 'S')}
-      <button class="tool ${S.showLabels ? 'on' : ''}" id="tLabels" title="แสดง/ซ่อนรหัสบนแปลน">${ICON.label}<span>แสดงรหัส</span><kbd>L</kbd></button>
-      <span class="tsep"></span>
-      <button class="icon-btn" id="zOut" title="ซูมออก (−)">－</button><span class="zoom-val" id="zVal">100%</span><button class="icon-btn" id="zIn" title="ซูมเข้า (+)">＋</button>
-      <button class="btn sm ghost" id="zFit" title="พอดีหน้าจอ (F)">พอดีจอ</button>`;
+      <button class="tool tog ${S.showLabels ? 'on' : ''}" id="tLabels" title="แสดง/ซ่อนรหัสบนแปลน">${ICON.label}<span>แสดงรหัส</span><kbd>L</kbd></button>`;
     $('#tSet').onclick = (e) => pickTypeSet(e.currentTarget, P(), () => { if (S.tool !== 'point') setTool('point'); else { renderTools(); updateHint(); } touch(P()); });
   } else bar.innerHTML = `
     ${tool('select', 'เลือก/เลื่อน', 'V')}
@@ -1231,14 +1225,10 @@ function renderTools() {
     ${tool('rect', 'สี่เหลี่ยม', 'R')}
     <span class="tsep"></span>
     ${common}
-    <button class="tool ${S.copyPrev ? 'on' : ''}" id="tCopy" title="เมื่อเปิด จุดใหม่จะคัดลอกรายละเอียด (ไม่รวมรูป) จากจุดล่าสุด">${ICON.copy}<span>ใช้รายละเอียดเดิม</span><kbd>C</kbd></button>
+    <button class="tool tog ${S.copyPrev ? 'on' : ''}" id="tCopy" title="เมื่อเปิด จุดใหม่จะคัดลอกรายละเอียด (ไม่รวมรูป) จากจุดล่าสุด">${ICON.copy}<span>ใช้รายละเอียดเดิม</span><kbd>C</kbd></button>
     ${tool('scale', 'ตั้งสเกล', 'S')}
-    <button class="tool ${S.showLabels ? 'on' : ''}" id="tLabels" title="แสดง/ซ่อนเลขบนแปลน">${ICON.label}<span>แสดงเลข</span><kbd>L</kbd></button>
-    <span class="tsep"></span>
-    <button class="icon-btn" id="zOut" title="ซูมออก (−)">－</button>
-    <span class="zoom-val" id="zVal">100%</span>
-    <button class="icon-btn" id="zIn" title="ซูมเข้า (+)">＋</button>
-    <button class="btn sm ghost" id="zFit" title="พอดีหน้าจอ (F)">พอดีจอ</button>`;
+    <button class="tool tog ${S.showLabels ? 'on' : ''}" id="tLabels" title="แสดง/ซ่อนเลขบนแปลน">${ICON.label}<span>แสดงเลข</span><kbd>L</kbd></button>
+`;
   $$('[data-tool]', bar).forEach(b => b.onclick = () => setTool(b.dataset.tool));
   if ($('#tCopy')) $('#tCopy').onclick = () => { S.copyPrev = !S.copyPrev; renderTools(); };
   $('#tConfirm').onclick = toggleConfirm;
@@ -1246,9 +1236,6 @@ function renderTools() {
   $('#tOther').onclick = toggleOther;
   bindContourTool(bar);
   $('#tLabels').onclick = () => { S.showLabels = !S.showLabels; renderTools(); renderPins(); };
-  $('#zIn').onclick = () => zoomAt(1.25);
-  $('#zOut').onclick = () => zoomAt(0.8);
-  $('#zFit').onclick = fitView;
   updateZoomLabel();
 }
 
@@ -1297,15 +1284,26 @@ function updateHint() {
 
 // ===================================================================== canvas
 const SVGNS = 'http://www.w3.org/2000/svg';
+// fingers need bigger targets than a mouse pointer
+const PIN_SCALE = matchMedia('(pointer: coarse)').matches ? 1.3 : 1;
+const isPhone = () => matchMedia('(max-width: 700px)').matches;
 function setupCanvas() {
   const c = $('#canvas');
   c.className = 'ws-canvas tool-' + S.tool;
   c.innerHTML = `<svg id="svg"><g id="world"><image id="plan" preserveAspectRatio="none"></image><g id="ctl" style="pointer-events:none"><g id="ctFills"></g><g id="ctLines"></g><g id="ctTop"></g></g><g id="pins"></g><g id="draft"></g></g></svg>
     <div class="canvas-hint" id="cHint" style="display:none"></div><div class="scale-tag" id="scaleTag" style="display:none"></div><div class="ct-tag" id="ctTag" style="display:none"></div>
+    <div class="zoomer" id="zoomer" role="group" aria-label="ซูมแปลน">
+      <button type="button" id="zIn" title="ซูมเข้า (+)" aria-label="ซูมเข้า"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" id="zVal" class="zval" title="กลับเป็น 100%">100%</button>
+      <button type="button" id="zOut" title="ซูมออก (−)" aria-label="ซูมออก"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button type="button" id="zFit" class="zfit" title="พอดีหน้าจอ (F)" aria-label="พอดีหน้าจอ"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+    </div>
     <div class="canvas-empty" id="cEmpty" style="display:none"><div class="box"><h3>เริ่มจากนำเข้าแปลนพื้น</h3>
       <p class="muted">รองรับไฟล์รูป (JPG, PNG) และ PDF หลายหน้า — แต่ละหน้า/ไฟล์จะกลายเป็น 1 ชั้น</p>
       <button class="btn primary" id="emptyImport">＋ นำเข้าแปลนชั้น</button></div></div>`;
   $('#emptyImport').onclick = importFloors;
+  $('#zIn').onclick = () => zoomAt(1.25); $('#zOut').onclick = () => zoomAt(0.8); $('#zFit').onclick = fitView;
+  $('#zVal').onclick = () => zoomAt((S.fitS || 1) / S.view.s);
   const svg = $('#svg');
   svg.addEventListener('pointerdown', onDown);
   svg.addEventListener('pointermove', onMove);
@@ -1415,7 +1413,7 @@ function renderPins() {
   $('#draft').innerHTML = '';
   renderContourTop();
   if (!S.img) return;
-  const k = 1 / S.view.s;
+  const k = PIN_SCALE / S.view.s;
   if (S.showOther) {
     const other = (isTest() ? S.defects : S.tests).filter(d => d.floorId === S.floorId);
     const og = svgEl('g', { opacity: 0.35, style: 'pointer-events:none' }, layer);

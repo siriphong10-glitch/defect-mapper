@@ -169,7 +169,7 @@ input.inp, select.inp, textarea.inp {
 .ditem .t1 { font-size: 13.5px; font-weight: 600; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ditem .t2 { font-size: 12px; color: var(--ink-3); }
 .ws-canvas { flex: 1; position: relative; overflow: hidden; background: #e9ecef; background-image: radial-gradient(#d3d8de 1px, transparent 1px); background-size: 18px 18px; touch-action: none; }
-.ws-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; }
+.ws-canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; }
 .ws-canvas.tool-point, .ws-canvas.tool-area, .ws-canvas.tool-rect, .ws-canvas.tool-scale { cursor: crosshair; }
 .ws-canvas.panning { cursor: grabbing; }
 .canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--ink-2); }
@@ -606,3 +606,153 @@ body:has(.ws-right:not(.closed)) .credit { right: calc(30% + 14px); }
 .dupnote { color: #b45309; font-weight: 600; font-size: 12px; }
 .badge.dup { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #f59e0b; }
 .err.warn { color: #b45309; }
+
+/* =====================================================================================
+   Design system v2 — Performax field tool
+   Brand navy (structure, primary actions) + Performax cyan (what is selected / switched on).
+   Status colours stay reserved for results. Touch first: iPad on site, phone as backup.
+   ===================================================================================== */
+:root {
+  --brand: #2e368e;
+  --brand-2: #242b73;
+  --cyan: #009fd5;
+  --cyan-soft: #e2f4fb;
+  --ink: #1a1f36;
+  --ink-2: #4b5470;
+  --ink-3: #7c849b;
+  --line: #d9dee8;
+  --line-2: #edf0f5;
+  --bg: #f3f5f9;
+  --navy: var(--brand);
+  --navy-2: #3b44a3;
+  --head: #cfd6f0;
+  --head-2: #eceffa;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(26,31,54,.06), 0 6px 18px rgba(26,31,54,.07);
+  --float: 0 2px 4px rgba(26,31,54,.08), 0 10px 28px rgba(26,31,54,.14);
+}
+body { font-size: 15px; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.btn { border-radius: 8px; min-height: 36px; font-weight: 500; }
+.btn.primary { background: var(--brand); border-color: var(--brand); }
+.btn.primary:hover { background: var(--brand-2); }
+.chip.on { background: var(--cyan-soft); border-color: var(--cyan); color: var(--brand); }
+.seg button.on, .mode-seg button.on { background: var(--brand); }
+.sec-title { text-transform: none; letter-spacing: 0; font-size: 13.5px; color: var(--brand); }
+.fld > span { color: var(--ink-2); }
+.modal { border-radius: 14px; }
+.modal-head h3 { font-size: 18px; color: var(--ink); }
+
+/* header */
+.ws-top { gap: 8px; padding: 8px 12px; min-height: 58px; border-top-width: 3px; }
+.ws-top .title h2 { font-size: 17px; font-weight: 700; }
+.ws-top .back { padding-left: 8px; padding-right: 10px; gap: 6px; color: var(--ink-2); }
+.mode-seg { border-radius: 10px; border-color: var(--line); background: var(--line-2); padding: 3px; gap: 2px; }
+.mode-seg button { border-radius: 8px; background: transparent; padding: 6px 16px; font-weight: 500; }
+.mode-seg button.on { box-shadow: 0 1px 2px rgba(26,31,54,.25); }
+.ws-floors { background: #f8f9fc; }
+.fpick { background: var(--brand); border-color: var(--brand); border-radius: 9px; }
+.fpick:hover { background: var(--brand-2); }
+
+/* list */
+.ditem.on { background: var(--cyan-soft); box-shadow: inset 3px 0 0 var(--cyan); }
+.ws-left .lhead h4 { align-items: center; }
+
+/* canvas: drawing-sheet feel */
+.ws-canvas { background: #e8ecf3; background-image: radial-gradient(#cdd3df 1px, transparent 1px); background-size: 20px 20px; }
+.scale-tag { left: 12px; bottom: 12px; border-radius: 6px; border: 1px solid var(--brand); border-left: 4px solid var(--brand); color: var(--brand); font-weight: 600; background: rgba(255,255,255,.95); }
+.canvas-hint { background: rgba(26,31,54,.9); }
+
+/* zoom: big, always visible, separate from the toolbar — pinch zoom is easy to miss on site */
+.zoomer { position: absolute; right: 14px; bottom: 14px; z-index: 8; display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--float); overflow: hidden; }
+.zoomer button { width: 46px; height: 46px; border: 0; background: #fff; display: grid; place-items: center; cursor: pointer; color: var(--brand); padding: 0; }
+.zoomer button + button { border-top: 1px solid var(--line-2); }
+.zoomer button:hover { background: var(--cyan-soft); }
+.zoomer button:active { background: #cfeaf6; }
+.zoomer svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.zoomer .zval { height: 30px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.ws-right:not(.closed) ~ .zoomer { display: none; }
+
+/* toolbar: tools (one is active) vs switches (each on or off) look different */
+.ws-tools { gap: 4px; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); box-shadow: 0 -1px 0 var(--line); border-top: 0; }
+.tool { border-radius: 10px; min-width: 64px; color: var(--ink-2); font-weight: 500; }
+.tool.on { background: var(--brand); color: #fff; box-shadow: 0 1px 2px rgba(26,31,54,.25); }
+.tool.tog { position: relative; }
+.tool.tog::after { content: ''; position: absolute; top: 6px; right: 10px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink-3); background: #fff; }
+.tool.tog.on { background: var(--cyan-soft); color: var(--brand); box-shadow: inset 0 0 0 1.5px var(--cyan); }
+.tool.tog.on::after { background: var(--cyan); border-color: var(--cyan); }
+.tsep { height: 36px; background: var(--line); }
+.ct-split .ct-more { min-width: 26px; }
+
+/* detail panel */
+.rhead h4 { font-size: 16px; color: var(--ink); }
+.rfoot { gap: 8px; }
+
+/* iPad portrait and small laptops: the detail panel slides over the plan instead of squeezing it */
+@media (max-width: 1100px) {
+  .ws-left { flex-basis: 28%; max-width: 28%; }
+  .ws-right:not(.closed) { position: absolute; right: 0; top: 0; bottom: 0; width: min(440px, 92%); max-width: min(440px, 92%); z-index: 20; box-shadow: -10px 0 30px rgba(26,31,54,.18); }
+}
+
+/* touch screens: finger-sized targets, 16px inputs (no auto-zoom on iOS), no keyboard hints */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; padding: 8px 14px; }
+  .btn.sm { min-height: 38px; padding: 6px 12px; font-size: 14px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .fld input[type=text], .fld input[type=date], .fld input[type=number], .fld select, .fld textarea, input.inp, select.inp, textarea.inp { font-size: 16px; min-height: 44px; }
+  .chip { padding: 7px 12px; font-size: 14.5px; }
+  .seg button { min-height: 40px; font-size: 14.5px; }
+  .mode-seg button { padding: 9px 16px; font-size: 15px; }
+  .tool { min-height: 56px; min-width: 70px; font-size: 12.5px; }
+  .tool kbd { display: none; }
+  .ditem { padding: 10px 8px; }
+  .dropdown button { padding: 11px 12px; }
+  .zoomer button { width: 52px; height: 52px; }
+  .zoomer .zval { height: 32px; }
+  .ltoggle { width: 28px; height: 72px; right: -28px; }
+  .photo .acts { display: flex; }
+}
+
+/* phones */
+@media (max-width: 700px) {
+  .ws-top { display: grid; grid-template-columns: auto 1fr auto auto auto; row-gap: 6px; padding: 6px 8px 8px; }
+  .ws-top .lbl { display: none; }
+  .ws-top .back { padding: 0 10px; font-size: 18px; }
+  .ws-top #btnTpl { padding: 0 12px; }
+  .ws-top #btnAuth { font-size: 13px; padding: 0 8px; }
+  .ws-top .mode-seg { grid-column: 1 / -1; order: 10; width: 100%; }
+  .ws-top .mode-seg button { flex: 1; padding: 8px 4px; }
+  .exp-split .btn:first-child { padding: 0 14px; font-size: 17px; }
+  .ws-floors { padding: 6px 8px; gap: 6px; min-height: 0; }
+  #btnImport .lbl { display: none; }
+  .fpick { max-width: none; flex: 1; }
+  .fnav { flex: 1; }
+  /* list = drawer over the plan */
+  .ws-left { position: absolute; left: 0; top: 0; bottom: 0; width: min(88vw, 360px); max-width: none; flex: none; z-index: 25; box-shadow: 10px 0 30px rgba(26,31,54,.2); }
+  .ws-left.collapsed { width: 0; box-shadow: none; }
+  .ws-left .ltoggle { top: 10px; right: 10px; transform: none; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; box-shadow: none; z-index: 2; }
+  .ws-left .ltoggle::before { content: '✕'; font-size: 15px; }
+  .ws-left .lhead { padding-right: 58px; }
+  .ws-left.collapsed .ltoggle { left: 10px; right: auto; width: auto; height: 42px; padding: 0 16px; border-radius: 21px; background: var(--brand); border-color: var(--brand); color: #fff; box-shadow: var(--float); }
+  .ws-left.collapsed .ltoggle::before { content: '☰  รายการ'; font-size: 14.5px; font-weight: 600; white-space: pre; }
+  /* detail = full screen sheet */
+  .ws-right:not(.closed) { left: 0; width: 100%; max-width: 100%; box-shadow: none; }
+  .ws-tools { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); scrollbar-width: none; }
+  .ws-tools::-webkit-scrollbar { display: none; }
+  .tool { min-width: 62px; flex: 0 0 auto; padding: 4px 6px; }
+  .tsep { margin: 0 2px; }
+  .zoomer { right: 10px; bottom: 10px; }
+  .canvas-hint { white-space: normal; width: max-content; max-width: calc(100% - 140px); left: auto; right: 10px; transform: none; top: 10px; text-align: center; font-size: 12.5px; border-radius: 12px; }
+  .scale-tag { display: none !important; }
+  .modal-back { padding: 0; place-items: end stretch; }
+  .modal, .modal.wide, .modal.xwide { width: 100%; max-height: 94dvh; border-radius: 16px 16px 0 0; }
+  .modal-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .dropdown { max-width: calc(100vw - 16px); }
+  .home-top .inner { flex-wrap: wrap; padding: 14px 16px; }
+  .home-body { padding: 16px; }
+  .home-tools { flex-wrap: wrap; }
+  .credit { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.ws-main:has(.ws-right:not(.closed)) .ws-left.collapsed .ltoggle { display: none; }
+@media (max-width: 700px) { .ws-right:not(.closed) { z-index: 30; } }
