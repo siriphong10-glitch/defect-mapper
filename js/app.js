@@ -63,7 +63,7 @@ async function renderHome(fromPull = false) {
       <div class="brand"><span class="px-logo"><img src="img/performax-logo-white.png" alt="Performax Building Service"></span><span class="brand-sep"></span><div><h1>Inspect Recorder</h1><p>บันทึกความเสียหายและผลทดสอบบนแบบแปลน</p></div></div>
       <div class="spacer"></div>
       <span data-sync></span>
-      ${sync.REMOTE ? `<button class="btn" id="btnAuth">${editable ? '🔓 ออกจากโหมดแก้ไข' : '🔒 เข้าโหมดแก้ไข'}</button>` : ''}
+      ${sync.REMOTE ? `<button class="btn home-auth" id="btnAuth">${editable ? '<svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.8"/></svg><span class="lbl">ออกจากโหมดแก้ไข</span>' : '<svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="lbl">เข้าโหมดแก้ไข</span>'}</button>` : ''}
       ${sync.REMOTE ? `<button class="btn" id="btnLinks" title="คัดลอกลิงก์สำหรับส่งให้คนอื่น">🔗 ลิงก์</button>` : ''}
       <button class="btn edit-only" id="btnImport" title="นำเข้าไฟล์แพ็กข้อมูลโครงการ (.zip)">⤒ นำเข้าโครงการ</button>
       <button class="btn primary edit-only" id="btnNew">＋ โครงการใหม่</button>
