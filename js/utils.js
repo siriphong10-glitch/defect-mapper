@@ -202,3 +202,26 @@ export function verText(app = '') {
   const when = d && !isNaN(d) ? d.toLocaleString('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }) + ' น.' : '';
   return `${app}เวอร์ชัน ${VER} (${BUILD})${when ? ` อัปเดตล่าสุด ${when}` : ''}`;
 }
+
+// polyline length (open), pts = [[x,y],...]
+export function polyLen(pts) {
+  let s = 0;
+  for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return s;
+}
+// where a defect's number badge sits: the point itself, half-way along a line, or the centre of an area
+export function anchorPt(d) {
+  const pts = d.pts;
+  if (d.shape === 'point' || pts.length === 1) return pts[0];
+  if (d.shape === 'line') {
+    let half = polyLen(pts) / 2;
+    for (let i = 1; i < pts.length; i++) {
+      const [x1, y1] = pts[i - 1], [x2, y2] = pts[i], L = Math.hypot(x2 - x1, y2 - y1);
+      if (half <= L && L > 0) { const t = half / L; return [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]; }
+      half -= L;
+    }
+    return pts[pts.length - 1];
+  }
+  return centroid(pts);
+}
+export const isPoly = (d) => d.shape === 'area' || d.shape === 'rect';

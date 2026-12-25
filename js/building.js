@@ -9,6 +9,7 @@ import { similarity, presentItems } from './overhead.js';
 import { fieldByRole, severityInfo } from './templates.js';
 import { stationLevel, codeOf } from './tests.js';
 import { catOf } from './export.js';
+import { anchorPt } from './utils.js';
 
 export const DEFAULT_STORY_H = 3;
 
@@ -102,7 +103,7 @@ export function buildingModel({ project, floors, defects, tests }, view = viewOf
   const add = (it, kind) => {
     const s = slabOf.get(it.floorId);
     if (!s || !s.T || !inRange(s.level) || !it.pts?.length) return;
-    const [x, z] = apply(s.T, centroid(it.pts));
+    const [x, z] = apply(s.T, anchorPt(it));
     let color, group, label, cat = null, sev = null;
     if (kind === 'defect') {
       const tpl = project.templates[it.type] || project.templates.structural;

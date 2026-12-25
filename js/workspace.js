@@ -1,6 +1,6 @@
 import { db, uid, blobUrl, forgetUrl } from './db.js';
 import { $, $$, esc, h, verText, modal, confirmBox, promptBox, toast, pickFiles, compressImage, debounce, naturalCmp,
-  loadImage, polyArea, centroid } from './utils.js';
+  loadImage, polyArea, centroid , polyLen, anchorPt, isPoly } from './utils.js';
 import { loadBundle, touch, suggestNo, isDuplicateNo, renumberAll, compactNumbers, dupNumbers, normNo } from './project.js';
 import { TYPE_LABELS, fieldByRole, severityInfo, NO_SEVERITY_COLOR, textOn, defectTitle, groupKey, parseQty, fmtQty, repairQty, QTY_UNITS } from './templates.js';
 import { dropdown, projectDialog, editLogin } from './app.js';
@@ -19,6 +19,7 @@ const ICON = {
   select: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 3l14 8-6 1.5L10 19z"/></svg>',
   point: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2.5a6.5 6.5 0 0 0-6.5 6.5c0 4.9 6.5 12.5 6.5 12.5s6.5-7.6 6.5-12.5A6.5 6.5 0 0 0 12 2.5z"/><circle cx="12" cy="9" r="2.3"/></svg>',
   area: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 7l7-4 9 6-3 11-11-2z" fill="currentColor" fill-opacity=".15"/><circle cx="4" cy="7" r="1.6" fill="currentColor"/><circle cx="11" cy="3" r="1.6" fill="currentColor"/><circle cx="20" cy="9" r="1.6" fill="currentColor"/><circle cx="17" cy="20" r="1.6" fill="currentColor"/><circle cx="6" cy="18" r="1.6" fill="currentColor"/></svg>',
+  line: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18l6-7 5 4 7-10"/><circle cx="3" cy="18" r="1.6" fill="currentColor"/><circle cx="21" cy="5" r="1.6" fill="currentColor"/></svg>',
   rect: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="6" width="16" height="12" rx="1" fill="currentColor" fill-opacity=".15"/></svg>',
   scale: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 15l12-12 6 6-12 12z"/><path d="M7 11l2 2M10 8l2 2M13 5l2 2"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
@@ -33,6 +34,7 @@ const TOOL_HINT = {
   select: 'คลิกเลือกจุด • ลากจุดเพื่อย้าย • ลากพื้นที่ว่างเพื่อเลื่อนแปลน • ล้อเมาส์เพื่อซูม',
   point: 'คลิกบนแปลนเพื่อปักจุดความเสียหาย',
   area: 'คลิกทีละมุมเพื่อวาดพื้นที่ • คลิกจุดแรก / ดับเบิลคลิก / Enter เพื่อจบ • Backspace ลบมุมล่าสุด • Esc ยกเลิก',
+  line: 'คลิกทีละจุดเพื่อวาดเส้น (เช่น แนวรอยร้าว) • กด ✓ เสร็จ หรือคลิกจุดสุดท้ายซ้ำเพื่อจบ • Esc ยกเลิก',
   rect: 'ลากเพื่อวาดพื้นที่สี่เหลี่ยม',
   scale: 'คลิก 2 จุดบนแปลนที่ทราบระยะจริง (เช่น ระยะกริด) แล้วใส่ความยาวเป็นเมตร',
 };
@@ -236,6 +238,7 @@ function renderShell() {
 }
 
 async function setMode(m) {
+  if (S.reshape) S.reshape = null;
   if (S.mode === m) return;
   S.mode = m; S.selectedId = null; S.draft = null; S.tool = 'select'; S.filter = '';
   try { localStorage.setItem('dm_mode_' + S.project.id, m); } catch { /* */ }
@@ -437,6 +440,7 @@ function floorPicker(anchor) {
 }
 
 async function selectFloor(id, first = false) {
+  if (S.reshape) S.reshape = null;
   S.floorId = id;
   S.draft = null; S.relocate = null;
   const f = curFloor();
@@ -1265,6 +1269,7 @@ function renderTools() {
     ${tool('select', 'เลือก/เลื่อน', 'V')}
     <span class="tsep"></span>
     ${tool('point', 'ปักจุด', 'P')}
+    ${tool('line', 'เส้น', 'I')}
     ${tool('area', 'พื้นที่', 'A')}
     ${tool('rect', 'สี่เหลี่ยม', 'R')}
     <span class="tsep"></span>
@@ -1297,7 +1302,8 @@ function toggleOther() { S.showOther = !S.showOther; try { localStorage.setItem(
 
 function setTool(t) {
   if (!canEdit()) t = 'select';
-  if (isTest() && (t === 'area' || t === 'rect')) t = 'point';
+  if (isTest() && (t === 'area' || t === 'rect' || t === 'line')) t = 'point';
+  if (S.reshape && t !== S.reshape.to) S.reshape = null;
   cancelPending();
   S.relocate = null;
   S.tool = t;
@@ -1313,15 +1319,16 @@ function updateHint() {
   const hint = $('#cHint');
   if (!hint) return;
   if (S.relocate) { showRelocateHint(); return; }
+  if (S.reshape && S.img) { const d0 = S.defects.find(x => x.id === S.reshape.id); hint.textContent = `⇄ เปลี่ยนจุดที่ ${d0?.no ?? ''} เป็น${SHAPE_NAME[S.reshape.to]}: ${RESHAPE_HOW[S.reshape.to]}ตรงไหนก็ได้ (รูปเดิมแสดงจาง ๆ) • Esc ยกเลิก`; hint.style.display = ''; return; }
   if (!S.img || S.tool === 'select') { hint.style.display = 'none'; return; }
   let t = TOOL_HINT[S.tool];
   if (isTest() && S.tool === 'point') {
     const ids = settingsOf(P()).lastSet || [];
     const nx = []; ids.forEach(id => nx.push(nextCode(P(), S.tests, typePrefix(P(), id), nx)));
     t = `คลิกบนแปลนเพื่อปักจุดทดสอบ (${ids.map(id => typeDef(P(), id)?.short).filter(Boolean).join(' + ')})  •  รหัสถัดไป: ${nx.join(' / ')}`;
-  } else if (['point', 'area', 'rect'].includes(S.tool)) t += `  •  เลขถัดไป: ${suggestNo(P(), S.defects)}`;
-  if (S.confirm && ['point', 'area', 'rect'].includes(S.tool)) t += '  •  ต้องกดยืนยันก่อนปัก';
-  if (S.overhead && ['point', 'area', 'rect'].includes(S.tool)) t += '  •  ⬆ จุดใหม่เป็นตำแหน่งเหนือศีรษะ';
+  } else if (['point', 'line', 'area', 'rect'].includes(S.tool)) t += `  •  เลขถัดไป: ${suggestNo(P(), S.defects)}`;
+  if (S.confirm && ['point', 'line', 'area', 'rect'].includes(S.tool)) t += '  •  ต้องกดยืนยันก่อนปัก';
+  if (S.overhead && ['point', 'line', 'area', 'rect'].includes(S.tool)) t += '  •  ⬆ จุดใหม่เป็นตำแหน่งเหนือศีรษะ';
   hint.textContent = t;
   hint.style.display = '';
 }
@@ -1490,25 +1497,33 @@ function drawTests(layer, list, k, interactive) {
 }
 
 function drawDefects(layer, list, k, interactive) {
-  // areas first, then points on top
-  for (const pass of ['area', 'point']) {
+  // areas first, then lines, then points on top
+  const passOf = (d) => d.shape === 'point' ? 'point' : d.shape === 'line' ? 'line' : 'area';
+  for (const pass of ['area', 'line', 'point']) {
     for (const d of list) {
-      const isPt = d.shape === 'point';
-      if ((pass === 'point') !== isPt) continue;
+      if (passOf(d) !== pass) continue;
       const col = defectColor(P(), d);
       const sel = interactive && d.id === S.selectedId;
-      const g = svgEl('g', interactive ? { 'data-id': d.id, style: 'cursor:pointer' } : {}, layer);
-      if (isPt) {
+      const ghost = interactive && S.reshape?.id === d.id;
+      const g = svgEl('g', interactive && !ghost ? { 'data-id': d.id, style: 'cursor:pointer' } : {}, layer);
+      if (ghost) { g.setAttribute('opacity', '.35'); g.setAttribute('pointer-events', 'none'); }
+      if (pass === 'point') {
         const [x, y] = d.pts[0];
-        badge(g, x, y, d.no, col, k, false, sel, isOverhead(d));
+        badge(g, x, y, d.no, col, k, false, sel && !ghost, isOverhead(d));
+        continue;
+      }
+      const ptsAttr = d.pts.map(p => p.join(',')).join(' ');
+      if (pass === 'line') {
+        svgEl('polyline', { points: ptsAttr, fill: 'none', stroke: 'transparent', 'stroke-width': 16 * k, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g); // easier to tap
+        svgEl('polyline', { points: ptsAttr, fill: 'none', stroke: col, 'stroke-width': (sel ? 4.5 : 3.5) * k, 'stroke-dasharray': sel ? `${8 * k} ${4 * k}` : '', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
       } else {
-        svgEl('polygon', { points: d.pts.map(p => p.join(',')).join(' '), fill: col, 'fill-opacity': sel ? 0.38 : 0.26,
+        svgEl('polygon', { points: ptsAttr, fill: col, 'fill-opacity': sel ? 0.38 : 0.26,
           stroke: col, 'stroke-width': (sel ? 3 : 2) * k, 'stroke-dasharray': sel ? `${8 * k} ${4 * k}` : '', 'stroke-linejoin': 'round' }, g);
-        const [cx, cy] = centroid(d.pts);
-        badge(g, cx, cy, d.no, col, k, true, sel, isOverhead(d));
-        if (sel && S.tool === 'select') {
-          d.pts.forEach((p, i) => svgEl('circle', { cx: p[0], cy: p[1], r: 6 * k, fill: '#fff', stroke: '#1f3a5f', 'stroke-width': 2 * k, 'data-vertex': i, 'data-id': d.id, style: 'cursor:move' }, layer));
-        }
+      }
+      const [cx, cy] = anchorPt(d);
+      badge(g, cx, cy, d.no, col, k, true, sel && !ghost, isOverhead(d));
+      if (sel && !ghost && S.tool === 'select') {
+        d.pts.forEach((p, i) => svgEl('circle', { cx: p[0], cy: p[1], r: 6 * k, fill: '#fff', stroke: '#1f3a5f', 'stroke-width': 2 * k, 'data-vertex': i, 'data-id': d.id, style: 'cursor:move' }, layer));
       }
     }
   }
@@ -1529,7 +1544,13 @@ function renderDraft() {
     positionConfirm();
   }
   const dr = S.draft;
+  renderDrawBar();
   if (!dr) return;
+  if (dr.kind === 'line' && dr.pts.length) {
+    const pts = dr.hover ? [...dr.pts, dr.hover] : dr.pts;
+    svgEl('polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: col, 'stroke-width': 3 * k, 'stroke-dasharray': `${6 * k} ${4 * k}`, 'stroke-linecap': 'round' }, g);
+    dr.pts.forEach((p, i) => svgEl('circle', { cx: p[0], cy: p[1], r: (i === dr.pts.length - 1 ? 7 : 5) * k, fill: i === dr.pts.length - 1 ? col : '#fff', stroke: col, 'stroke-width': 2 * k }, g));
+  }
   if (dr.kind === 'area' && dr.pts.length) {
     const pts = dr.hover ? [...dr.pts, dr.hover] : dr.pts;
     svgEl('polyline', { points: pts.map(p => p.join(',')).join(' '), fill: col, 'fill-opacity': .15, stroke: col, 'stroke-width': 2 * k, 'stroke-dasharray': `${6 * k} ${4 * k}` }, g);
@@ -1591,7 +1612,7 @@ function onMove(e) {
     return;
   }
   if (!gesture) {
-    if (S.draft && (S.draft.kind === 'area' || (S.draft.kind === 'scale' && !S.draft.b))) { S.draft.hover = clampPt(w.x, w.y); renderDraft(); }
+    if (S.draft && (S.draft.kind === 'area' || S.draft.kind === 'line' || (S.draft.kind === 'scale' && !S.draft.b))) { S.draft.hover = clampPt(w.x, w.y); renderDraft(); }
     return;
   }
   const dx = w.sx - gesture.sx0, dy = w.sy - gesture.sy0;
@@ -1660,6 +1681,12 @@ async function onUp(e) {
       const first = S.draft.pts[0];
       if (first && S.draft.pts.length >= 3 && Math.hypot(first[0] - p[0], first[1] - p[1]) * S.view.s < 12) { await finishArea(); return; }
       S.draft.pts.push(p); renderDraft();
+    } else if (S.tool === 'line') {
+      if (!inside) return;
+      if (!S.draft) S.draft = { kind: 'line', pts: [] };
+      const last = S.draft.pts[S.draft.pts.length - 1];
+      if (last && S.draft.pts.length >= 2 && Math.hypot(last[0] - p[0], last[1] - p[1]) * S.view.s < 12) { await finishLine(); return; }
+      S.draft.pts.push(p); renderDraft();
     } else if (S.tool === 'scale') {
       if (!inside) return;
       if (!S.draft || S.draft.b) S.draft = { kind: 'scale', a: p };
@@ -1671,6 +1698,37 @@ async function onUp(e) {
 
 function onDbl(e) {
   if (S.tool === 'area' && S.draft?.pts?.length >= 3) { e.preventDefault(); finishArea(true); }
+  if (S.tool === 'line' && S.draft?.pts?.length >= 2) { e.preventDefault(); finishLine(true); }
+}
+
+async function finishLine(fromDbl = false) {
+  const dr = S.draft;
+  if (!dr || dr.kind !== 'line' || dr.pts.length < 2) return;
+  let pts = dr.pts;
+  if (fromDbl) pts = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) * S.view.s > 3);
+  S.draft = null;
+  if (pts.length < 2) { renderPins(); return; }
+  await place('line', pts);
+}
+
+// floating ✓ / ↶ / ✕ while drawing a line or an area (touch screens have no Enter key)
+function renderDrawBar() {
+  const c = $('#canvas'); if (!c) return;
+  let bar = $('#drawBar');
+  const dr = S.draft;
+  const show = dr && (dr.kind === 'line' || dr.kind === 'area') && dr.pts.length > 0;
+  if (!show) { bar?.remove(); return; }
+  if (!bar) {
+    bar = h(`<div class="draw-bar" id="drawBar"><span class="db-txt"></span><button class="btn sm primary" data-done>✓ เสร็จ</button><button class="btn sm" data-back title="ลบจุดล่าสุด">↶</button><button class="btn sm" data-cancel title="ยกเลิก">✕</button></div>`);
+    bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+    $('[data-done]', bar).onclick = () => (S.draft?.kind === 'line' ? finishLine() : finishArea());
+    $('[data-back]', bar).onclick = () => { S.draft?.pts.pop(); if (S.draft && !S.draft.pts.length) S.draft = null; renderDraft(); };
+    $('[data-cancel]', bar).onclick = () => { S.draft = null; renderPins(); };
+    c.appendChild(bar);
+  }
+  const need = dr.kind === 'line' ? 2 : 3, n = dr.pts.length;
+  $('.db-txt', bar).textContent = n < need ? `${dr.kind === 'line' ? 'เส้น' : 'พื้นที่'}: ${n}/${need} จุดขั้นต่ำ` : `${dr.kind === 'line' ? 'เส้น' : 'พื้นที่'}: ${n} จุด`;
+  $('[data-done]', bar).disabled = n < need;
 }
 
 async function finishArea(fromDbl = false) {
@@ -1722,12 +1780,17 @@ function onKey(e) {
     if (typing) { document.activeElement.blur(); return; }
     if (S.relocate) { cancelRelocate(); return; }
     if (S.draft) { S.draft = null; renderPins(); return; }
+    if (S.reshape) { S.reshape = null; setTool('select'); toast('ยกเลิกการเปลี่ยนรูปแบบ'); return; }
     if (S.tool !== 'select') { setTool('select'); return; }
     select(null); return;
   }
   if (typing) return;
   if (!canEdit() && !['f', 'l', 'g', '+', '=', '-', ' ', '[', 'pageup', 'pagedown'].includes(e.key.toLowerCase())) return;
   if (e.key === ' ') { spaceDown = true; e.preventDefault(); window.addEventListener('keyup', (ev) => { if (ev.key === ' ') spaceDown = false; }, { once: true }); return; }
+  if (S.draft?.kind === 'line') {
+    if (e.key === 'Enter') { finishLine(); return; }
+    if (e.key === 'Backspace') { S.draft.pts.pop(); renderDraft(); e.preventDefault(); return; }
+  }
   if (S.draft?.kind === 'area') {
     if (e.key === 'Enter') { finishArea(); return; }
     if (e.key === 'Backspace') { S.draft.pts.pop(); renderDraft(); e.preventDefault(); return; }
@@ -1740,6 +1803,7 @@ function onKey(e) {
   else if (k === 't' && isTest()) $('#tSet')?.click();
   else if (k === 'v') setTool('select');
   else if (k === 'p') setTool('point');
+  else if (k === 'i' && !isTest()) setTool('line');
   else if (k === 'a') setTool('area');
   else if (k === 'r') setTool('rect');
   else if (k === 's') setTool('scale');
@@ -1759,7 +1823,7 @@ function onKey(e) {
 function centerOn(d) {
   if (!S.img) return;
   const c = $('#canvas');
-  const [x, y] = d.shape === 'point' ? d.pts[0] : centroid(d.pts);
+  const [x, y] = anchorPt(d);
   S.view.tx = c.clientWidth / 2 - x * S.view.s;
   S.view.ty = c.clientHeight / 2 - y * S.view.s;
   S.userMoved = true;
@@ -1798,6 +1862,7 @@ async function place(shape, pts) {
   const ok = await confirmPlace(pts);
   if (!ok) { renderPins(); return; }
   pts = ok; // the point may have been moved before confirming
+  if (S.reshape && !isTest()) { await applyReshape(shape, pts); return; }
   if (isTest()) await createTest(pts.length === 1 ? pts : [centroid(pts)]);
   else await createDefect(shape, pts);
 }
@@ -1843,17 +1908,56 @@ async function createDefect(shape, pts) {
 
 // area drawn on a scaled plan → size field in ตร.ม. (kept editable; stops following the shape once edited by hand)
 function autoSize(d) {
-  if (d.shape === 'point') return false;
-  const floor = S.floors.find(f => f.id === d.floorId);
-  const a = floor ? defectAreaM2(floor, d) : null;
   const sf = fieldByRole(tplOf(d), 'size');
+  if (d.shape === 'point') { // a point has no size from the plan: clear a value that was only following the old shape
+    if (sf && d.sizeAuto && d.data?.[sf.key]) { d.data[sf.key] = ''; d.sizeAuto = false; return true; }
+    return false;
+  }
+  const floor = S.floors.find(f => f.id === d.floorId);
+  const a = floor ? (d.shape === 'line' ? defectLenM(floor, d) : defectAreaM2(floor, d)) : null;
   if (a == null || !sf) return false;
   const cur = d.data?.[sf.key] || '';
   if (cur && !d.sizeAuto) return false;
-  const next = fmtQty(a, 'ตร.ม.');
+  const next = fmtQty(a, d.shape === 'line' ? 'ม.' : 'ตร.ม.');
   if (cur === next) return false;
   d.data = d.data || {}; d.data[sf.key] = next; d.sizeAuto = true;
   return true;
+}
+
+// ---------------------------------------------------------------- change a defect's shape (point ⇄ line ⇄ area ⇄ rect)
+// the new shape is drawn freely anywhere (the old one stays faint as a reference); number, details, photos and size rule carry over
+const SHAPE_NAME = { point: 'จุด', line: 'เส้น', area: 'พื้นที่', rect: 'สี่เหลี่ยม' };
+const RESHAPE_HOW = { point: 'แตะวางจุด', line: 'วาดเส้น', area: 'วาดพื้นที่', rect: 'ลากสี่เหลี่ยม' };
+function startReshape(d, to) {
+  if (!canEdit() || isTest() || d.shape === to) return;
+  setTool(to);
+  S.reshape = { id: d.id, to };
+  renderPins(); updateHint();
+}
+async function applyReshape(shape, pts) {
+  const d = S.defects.find(x => x.id === S.reshape?.id);
+  S.reshape = null;
+  if (!d) { setTool('select'); return; }
+  const before = { shape: d.shape, pts: d.pts.map(q => [...q]), data: JSON.parse(JSON.stringify(d.data || {})), sizeAuto: d.sizeAuto };
+  d.shape = shape; d.pts = pts;
+  autoSize(d);
+  await db.put('defects', d); await touch(P());
+  S.selectedId = d.id; S.lastCreatedId = d.id;
+  setTool('select');
+  renderList(); renderPins(); renderRight();
+  let wrap = $('#toasts');
+  if (!wrap) { wrap = h('<div id="toasts"></div>'); document.body.appendChild(wrap); }
+  const t = h(`<div class="toast ok has-action">เปลี่ยนจุดที่ ${esc(d.no)} จาก${SHAPE_NAME[before.shape]}เป็น${SHAPE_NAME[shape]}แล้ว <button class="btn sm" style="margin-left:8px">ย้อนกลับ</button></div>`);
+  wrap.appendChild(t);
+  $('button', t).onclick = async () => {
+    t.remove();
+    if (!canEdit()) return;
+    d.shape = before.shape; d.pts = before.pts; d.data = before.data; d.sizeAuto = before.sizeAuto;
+    await db.put('defects', d); await touch(P());
+    renderList(); renderPins(); renderRight(true);
+    toast('ย้อนกลับรูปแบบเดิมแล้ว', 'ok');
+  };
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, 8000);
 }
 
 // ---------------------------------------------------------------- move a placed pin
@@ -1879,7 +1983,7 @@ async function relocateTo(p) {
   S.relocate = null;
   if (!d) { updateHint(); return; }
   const before = d.pts.map(q => [...q]);
-  const c = d.shape === 'point' ? d.pts[0] : centroid(d.pts);
+  const c = anchorPt(d);
   const dx = p[0] - c[0], dy = p[1] - c[1];
   d.pts = d.pts.map(([x, y]) => clampPt(x + dx, y + dy));
   await moved(d, before);
@@ -1944,8 +2048,12 @@ async function deleteDefect(d) {
   renderTabs(); renderList(); renderPins(); renderRight(); updateHint();
 }
 
+export function defectLenM(floor, d) {
+  if (!floor?.scale || d.shape !== 'line') return null;
+  return polyLen(d.pts) * floor.scale;
+}
 export function defectAreaM2(floor, d) {
-  if (!floor?.scale || d.shape === 'point') return null;
+  if (!floor?.scale || !isPoly(d)) return null;
   return polyArea(d.pts) * floor.scale * floor.scale;
 }
 export function rectDims(floor, d) {
@@ -1995,7 +2103,8 @@ function renderRightInner(keepScroll = false) {
   const tpl = tplOf(d);
   const floor = S.floors.find(f => f.id === d.floorId);
   const auto = p.numbering === 'auto';
-  const shapeTxt = { point: 'จุด', area: 'พื้นที่ (หลายเหลี่ยม)', rect: 'พื้นที่ (สี่เหลี่ยม)' }[d.shape];
+  const shapeTxt = { point: 'จุด', line: 'เส้น', area: 'พื้นที่ (หลายเหลี่ยม)', rect: 'พื้นที่ (สี่เหลี่ยม)' }[d.shape];
+  const len = defectLenM(floor, d);
   const area = defectAreaM2(floor, d);
   const dims = rectDims(floor, d);
 
@@ -2009,7 +2118,10 @@ function renderRightInner(keepScroll = false) {
         <span class="err" id="noErr"></span></div>
       ${area != null ? `<div class="area-line">พื้นที่จากแปลน ≈ <b>${area.toFixed(2)} ตร.ม.</b>${dims ? ` (${dims[0].toFixed(2)} × ${dims[1].toFixed(2)} ม.)` : ''}
         <button class="btn sm ghost" id="useArea" style="padding:0 6px">ใส่ในช่องขนาด</button></div>` :
-        (d.shape !== 'point' && !floor?.scale ? `<div class="area-line">ตั้งสเกลแปลนก่อน เพื่อให้คำนวณ ตร.ม. อัตโนมัติ</div>` : '')}
+        len != null ? `<div class="area-line">ความยาวจากแปลน ≈ <b>${len.toFixed(2)} ม.</b> <button class="btn sm ghost" id="useLen" style="padding:0 6px">ใส่ในช่องขนาด</button></div>` :
+        (d.shape !== 'point' && !floor?.scale ? `<div class="area-line">ตั้งสเกลแปลนก่อน เพื่อให้คำนวณ${d.shape === 'line' ? 'ความยาว (ม.)' : ' ตร.ม.'} อัตโนมัติ</div>` : '')}
+      ${canEdit() ? `<div class="fld reshape"><span>รูปแบบบนแปลน <small class="hint">— เลือกแบบใหม่แล้ววาดได้ทุกที่ ข้อมูลย้ายตามครบ</small></span>
+        <div class="seg shape-seg">${['point', 'line', 'area', 'rect'].map(t => `<button data-reshape="${t}" class="${d.shape === t ? 'on' : ''}" title="${d.shape === t ? 'รูปแบบปัจจุบัน' : 'เปลี่ยนเป็น' + SHAPE_NAME[t]}">${ICON[t]}<span>${SHAPE_NAME[t]}</span></button>`).join('')}</div></div>` : ''}
       <div class="fld"><span>ประเภทการตรวจสอบ</span>
         <div class="seg">${Object.keys(TYPE_LABELS).map(t => `<button data-type="${t}" class="${d.type === t ? 'on' : ''}">${TYPE_LABELS[t]}</button>`).join('')}</div></div>
       <div id="fields"></div>
@@ -2037,6 +2149,13 @@ function renderRightInner(keepScroll = false) {
     if (!src) { toast('ไม่พบเลขลำดับนี้', 'error'); return; }
     d.type = src.type; d.data = JSON.parse(JSON.stringify(src.data || {}));
     await db.put('defects', d); renderRight(); renderList(); renderPins();
+  };
+  $$('[data-reshape]', box).forEach(b => b.onclick = () => startReshape(d, b.dataset.reshape));
+  if ($('#useLen')) $('#useLen').onclick = () => {
+    const sf = fieldByRole(tpl, 'size');
+    if (!sf) return;
+    d.data[sf.key] = fmtQty(len, 'ม.'); d.sizeAuto = true;
+    saveSel(d); renderRight(true);
   };
   if ($('#useArea')) $('#useArea').onclick = () => {
     const sf = fieldByRole(tpl, 'size');

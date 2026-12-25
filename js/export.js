@@ -1,5 +1,5 @@
 import { db, uid } from './db.js';
-import { $, $$, esc, h, modal, toast, download, downloadCapture, loadScript, loadImage, naturalCmp, safeName, thaiDateLong, centroid, polyArea } from './utils.js';
+import { $, $$, esc, h, modal, toast, download, downloadCapture, loadScript, loadImage, naturalCmp, safeName, thaiDateLong, centroid, polyArea , polyLen, anchorPt, isPoly } from './utils.js';
 import { loadBundle } from './project.js';
 import { presentItems, positionNote, overheadLegend } from './overhead.js';
 import { thaiDocx } from './docx-thai.js';
@@ -12,7 +12,7 @@ import { TYPE_LABELS, fieldByRole, severityInfo, NO_SEVERITY_COLOR, textOn, fiel
 
 const DEFAULT_ORG = 'บริษัท เพอร์ฟอร์มแมกซ์ บิวดิ้ง เซอร์วิซ จำกัด';
 const HEAD_FILL = 'C5D9F1';
-const SHAPE_TH = { point: 'จุด', area: 'พื้นที่', rect: 'พื้นที่' };
+const SHAPE_TH = { point: 'จุด', line: 'เส้น', area: 'พื้นที่', rect: 'พื้นที่' };
 
 // =====================================================================================
 // Report model — shared by every export format
@@ -49,9 +49,10 @@ export async function buildModel(projectId, floorIds = null, filter = null) {
     const floor = fl[fo.get(d.floorId)];
     const sevF = fieldByRole(tpl, 'severity'), urgF = fieldByRole(tpl, 'urgency'), elF = fieldByRole(tpl, 'element'), sizeF = fieldByRole(tpl, 'size');
     const sev = sevF ? severityInfo(tpl, d.data?.[sevF.key]) : null;
-    const area = floor?.scale && d.shape !== 'point' ? polyArea(d.pts) * floor.scale ** 2 : null;
+    const area = floor?.scale && isPoly(d) ? polyArea(d.pts) * floor.scale ** 2 : null;
+    const len = floor?.scale && d.shape === 'line' ? polyLen(d.pts) * floor.scale : null;
     return {
-      d, tpl, floor, no: d.no,
+      d, tpl, floor, no: d.no, len,
       title: defectTitle(project, d),
       element: elF ? (d.data?.[elF.key] || '') : '',
       elementLabel: elF ? elF.label : 'หมวด',
@@ -137,6 +138,7 @@ function cardModel(entries, { grouped, showUnchecked, maxPhotos }) {
     } else {
       let v = fieldText(f, d.data?.[f.key]);
       if (f.role === 'size' && !v && first.area != null) v = `${first.area.toFixed(2)} ตร.ม.`;
+      if (f.role === 'size' && !v && first.len != null) v = `${first.len.toFixed(2)} ม.`;
       if (!v) continue;
       row = { label: f.label, kind: 'text', value: v };
     }
@@ -233,11 +235,11 @@ function drawMarks(ctx, items, ox, oy, sc, pxPerMm, markerScale) {
   const m = pxPerMm * markerScale;
   const P = (p) => [ox + p[0] * sc, oy + p[1] * sc];
   for (const it of items.filter(i => i.d.shape !== 'point')) {
+    const line = it.d.shape === 'line';
     ctx.beginPath();
     it.d.pts.forEach((p, i) => { const [x, y] = P(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-    ctx.closePath();
-    ctx.globalAlpha = 0.28; ctx.fillStyle = it.color; ctx.fill();
-    ctx.globalAlpha = 1; ctx.lineWidth = 0.6 * m; ctx.strokeStyle = it.color; ctx.lineJoin = 'round'; ctx.stroke();
+    if (!line) { ctx.closePath(); ctx.globalAlpha = 0.28; ctx.fillStyle = it.color; ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.lineWidth = (line ? 1.1 : 0.6) * m; ctx.strokeStyle = it.color; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
   }
   const badgeAt = (x, y, text, color, square) => {
     const fs = 3.6 * m;
@@ -260,7 +262,7 @@ function drawMarks(ctx, items, ox, oy, sc, pxPerMm, markerScale) {
     roundRect(ctx, x - w / 2 - g, y - hh / 2 - g, w + 2 * g, hh + 2 * g, square ? 2 * m : (hh + 2 * g) / 2);
     ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fill(); ctx.stroke(); ctx.restore();
   };
-  for (const it of items.filter(i => i.d.shape !== 'point')) { const [x, y] = P(centroid(it.d.pts)); if (it.over) overRing(x, y, it.no, true); badgeAt(x, y, it.no, it.color, true); }
+  for (const it of items.filter(i => i.d.shape !== 'point')) { const [x, y] = P(anchorPt(it.d)); if (it.over) overRing(x, y, it.no, true); badgeAt(x, y, it.no, it.color, true); }
   for (const it of items.filter(i => i.d.shape === 'point')) { const [x, y] = P(it.d.pts[0]); if (it.over) overRing(x, y, it.no, false); badgeAt(x, y, it.no, it.color, false); }
 }
 
@@ -709,7 +711,7 @@ async function exportExcel(projectId, opts, prog = () => {}) {
     r['พื้นที่จากแปลน (ตร.ม.)'] = it.area != null ? +it.area.toFixed(2) : '';
     r['จำนวนรูป'] = it.d.photoIds?.length || 0;
     if (opts.xlsCoords) {
-      const [x, y] = it.d.shape === 'point' ? it.d.pts[0] : centroid(it.d.pts);
+      const [x, y] = anchorPt(it.d);
       r['ตำแหน่ง X (%)'] = +(x / it.floor.w * 100).toFixed(1);
       r['ตำแหน่ง Y (%)'] = +(y / it.floor.h * 100).toFixed(1);
     }
@@ -943,7 +945,7 @@ async function exportWord(projectId, opts0, prog = () => {}) {
     const Wt = [sc(650), sc(1300), sc(1300), sc(3000), sc(1450)]; Wt.push(CW - Wt.reduce((a, b) => a + b, 0));
     const rows = [new D.TableRow({ tableHeader: true, children: ['ลำดับ', 'ชั้น/แปลน', 'โครงสร้าง/หมวด', 'หัวข้อความเสียหาย', 'ระดับ/เร่งด่วน', 'ขนาด/ตำแหน่ง'].map(t => cell(t, { fill: HEAD_FILL, bold: true, align: D.AlignmentType.CENTER, size: 28 })) })];
     for (const it of model.items) {
-      const sz = [it.size || (it.area != null ? it.area.toFixed(2) + ' ตร.ม.' : ''), it.d.data?.grid].filter(Boolean).join(' / ');
+      const sz = [it.size || (it.area != null ? it.area.toFixed(2) + ' ตร.ม.' : it.len != null ? it.len.toFixed(2) + ' ม.' : ''), it.d.data?.grid].filter(Boolean).join(' / ');
       rows.push(new D.TableRow({ cantSplit: true, children: [
         cell(it.no, { align: D.AlignmentType.CENTER, size: 28 }), cell(it.floorLabel, { size: 28 }), cell(it.element || '-', { size: 28 }), cell(it.title, { size: 28 }),
         cell([it.sevText, it.urgText].filter(Boolean).join('/') || '-', { size: 28, align: D.AlignmentType.CENTER, fill: it.sev ? it.color.replace('#', '') : undefined, color: it.sev ? textOn(it.color).replace('#', '') : undefined }),
@@ -1133,7 +1135,7 @@ async function buildPdfBlocks(model, opts, urls, prog) {
       <thead><tr><th>ลำดับ</th><th>ชั้น/แปลน</th><th>โครงสร้าง/หมวด</th><th>หัวข้อความเสียหาย</th><th>ระดับ/เร่งด่วน</th><th>ขนาด/ตำแหน่ง</th></tr></thead><tbody>
       ${model.items.map(it => `<tr><td class="c">${esc(it.no)}</td><td>${esc(it.floorLabel)}</td><td>${esc(it.element || '-')}</td><td>${esc(it.title)}</td>
         <td class="c" style="${it.sev ? `background:${it.color};color:${textOn(it.color)}` : ''}">${esc([it.sevText, it.urgText].filter(Boolean).join('/') || '-')}</td>
-        <td>${esc([it.size || (it.area != null ? it.area.toFixed(2) + ' ตร.ม.' : ''), it.d.data?.grid].filter(Boolean).join(' / ') || '-')}</td></tr>`).join('')}
+        <td>${esc([it.size || (it.area != null ? it.area.toFixed(2) + ' ตร.ม.' : it.len != null ? it.len.toFixed(2) + ' ม.' : ''), it.d.data?.grid].filter(Boolean).join(' / ') || '-')}</td></tr>`).join('')}
       <tr class="tot"><td colspan="6" class="c">รวมทั้งหมด ${model.items.length} ตำแหน่ง</td></tr></tbody></table>` });
     blocks.push({ html: `<h2 style="margin-top:6px">จำนวนตำแหน่งแยกตามชั้น</h2><table class="rp-t" style="width:60%"><thead><tr><th>ชั้น/แปลน</th><th style="width:35%">จำนวน (ตำแหน่ง)</th></tr></thead><tbody>
       ${model.perFloor.map(pf => `<tr><td>${esc(pf.floor.name)}</td><td class="c">${pf.items.length}</td></tr>`).join('')}<tr class="tot"><td style="text-align:right">รวม</td><td class="c">${model.items.length}</td></tr></tbody></table>` });

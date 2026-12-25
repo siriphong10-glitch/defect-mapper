@@ -69,7 +69,7 @@ export function computeStats({ project, floors, defects: rawD, tests: rawT }) {
     if (!heads.has(hk)) heads.set(hk, { label: title, el: elF ? d.data?.[elF.key] || '' : '', n: 0 });
     heads.get(hk).n++;
     const f = floorById.get(d.floorId);
-    if (f?.scale && d.shape !== 'point') { area += polyArea(d.pts) * f.scale ** 2; areaN++; }
+    if (f?.scale && (d.shape === 'area' || d.shape === 'rect')) { area += polyArea(d.pts) * f.scale ** 2; areaN++; }
   }
   const sevList = [...sev.values()].sort((a, b) => b.rank - a.rank);
   const urgList = [...urg.values()].sort((a, b) => b.idx - a.idx);
