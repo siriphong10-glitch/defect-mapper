@@ -669,7 +669,7 @@ body { font-size: 15px; }
 .zoomer button + button { border-top: 1px solid var(--line-2); }
 .zoomer button:hover { background: var(--cyan-soft); }
 .zoomer button:active { background: #cfeaf6; }
-.zoomer svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.zoomer svg { position: static; inset: auto; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .zoomer .zval { height: 30px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .ws-right:not(.closed) ~ .zoomer { display: none; }
 
